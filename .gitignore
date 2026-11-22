@@ -1,0 +1,10 @@
+# Environment & hasil pemrosesan AI — jangan di-commit
+.venv/
+server/uploads/
+server/separated/
+__pycache__/
+*.pyc
+
+# File uji sementara
+test-song.wav
+hasil-karaoke.wav

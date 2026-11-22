@@ -1,0 +1,15 @@
+# Dependensi Python untuk mode AI (pemisahan vokal dengan Demucs).
+#
+# CATATAN PENTING
+# ---------------
+# torch, torchaudio, dan torchcodec SENGAJA tidak didaftarkan di sini, karena
+# harus dipasang dari index yang berbeda:
+#   - Tanpa GPU  -> CPU-only  (https://download.pytorch.org/whl/cpu)  ~2 GB
+#   - Dengan GPU -> CUDA      (PyPI default)                          ~5 GB
+#
+# Jika dipasang dari index yang salah, muncul error seperti:
+#   OSError: libnvrtc.so.13: cannot open shared object file
+#
+# tools/setup.sh menangani pemilihan ini secara otomatis.
+flask>=3.0,<4.0
+demucs==4.0.1
