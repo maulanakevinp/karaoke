@@ -105,28 +105,12 @@ PY
 # Verifikasi — peringatan saja, jangan gagalkan seluruh setup
 # --------------------------------------------------------------------------- #
 echo "🔍 Memverifikasi pemisahan & penyimpanan audio ..."
-if python - <<'PY'
-import sys, tempfile, pathlib
-try:
-    import torch, torchaudio, torchcodec  # noqa: F401
-    from demucs.pretrained import get_model  # noqa: F401
-    from demucs.audio import save_audio
-
-    out = pathlib.Path(tempfile.mkdtemp()) / "check.wav"
-    save_audio(torch.randn(2, 44100 * 2) * 0.1, out, 44100)
-    assert out.exists() and out.stat().st_size > 1000
-    print("   ✅ Pemisahan & penyimpanan berfungsi.")
-except Exception as exc:  # noqa: BLE001
-    print(f"   ⚠️  Verifikasi gagal: {exc}", file=sys.stderr)
-    sys.exit(1)
-PY
-then
+if python "$ROOT/tools/verify_audio.py"; then
   :
 else
   echo
   echo "⚠️  Verifikasi gagal, tetapi setup tetap dianggap selesai."
-  echo "    Penyebab tersering: torchcodec tidak cocok dengan build torch."
-  echo "    Coba paksa varian yang sesuai:"
+  echo "    Coba paksa varian PyTorch yang sesuai:"
   echo "       KARAOKE_TORCH=cpu bash tools/setup.sh"
   echo "       KARAOKE_TORCH=cuda bash tools/setup.sh"
 fi

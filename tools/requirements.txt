@@ -2,14 +2,15 @@
 #
 # CATATAN PENTING
 # ---------------
-# torch, torchaudio, dan torchcodec SENGAJA tidak didaftarkan di sini, karena
-# harus dipasang dari index yang berbeda:
+# torch dan torchaudio SENGAJA tidak didaftarkan di sini, karena harus
+# dipasang dari index yang berbeda:
 #   - Tanpa GPU  -> CPU-only  (https://download.pytorch.org/whl/cpu)  ~2 GB
 #   - Dengan GPU -> CUDA      (PyPI default)                          ~5 GB
+# tools/setup.sh / tools/setup.bat menangani pemilihan ini secara otomatis.
 #
-# Jika dipasang dari index yang salah, muncul error seperti:
-#   OSError: libnvrtc.so.13: cannot open shared object file
-#
-# tools/setup.sh menangani pemilihan ini secara otomatis.
+# soundfile dipakai untuk membaca/menyimpan audio (lihat
+# tools/karaoke_audio_patch.py) sehingga tidak bergantung pada torchcodec +
+# pustaka FFmpeg yang sering tidak tersedia di Windows.
 flask>=3.0,<4.0
 demucs==4.0.1
+soundfile>=0.12

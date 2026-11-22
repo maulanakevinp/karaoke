@@ -46,9 +46,10 @@
   let hasMedia = false;
   let seeking = false;
   let currentFile = null;
-  let apiBase = null;
+  let apiBase = null;   // "" berarti satu origin dengan server AI (port 5000)
   let aiReady = false;
   let aiBusy = false;
+  let aiSticky = false;  // true = pesan status dimiliki alur proses AI (jangan ditimpa)
 
   placeholder.classList.add("no-media");
 
@@ -108,6 +109,7 @@
 
     currentFile = file;
     aiDownload.hidden = true;
+    aiSticky = false;
     refreshAiButton();
 
     const isVideo = (file.type && file.type.startsWith("video/")) || /\.(mp4|webm|mov|m4v)$/i.test(file.name);
@@ -360,38 +362,69 @@
   function refreshAiButton() {
     const can = aiReady && !!currentFile && !aiBusy;
     aiBtn.disabled = !can;
+    // Jelaskan kenapa tombol aktif/mati, supaya klik tidak terasa "tidak merespons".
+    if (!aiReady) {
+      aiBtn.title = "Server AI belum aktif — jalankan server\\run.bat (Windows) atau bash server/run.sh (Linux), lalu muat ulang halaman ini.";
+    } else if (!currentFile) {
+      aiBtn.title = "Pilih lagu dulu sebelum memproses.";
+    } else if (aiBusy) {
+      aiBtn.title = "Sedang memproses…";
+    } else {
+      aiBtn.title = "Pisahkan vokal lagu ini dengan AI (Demucs).";
+    }
     if (!aiReady) return;
+    if (aiSticky) return;   // jangan timpa pesan proses/error yang sedang tampil
     if (!currentFile) {
-      aiStatus.textContent = "Pilih lagu dulu, lalu tekan tombol di atas untuk memisahkan vokal dengan AI.";
+      aiStatus.textContent = "Pilih lagu dulu, lalu tekan tombol " + "'Proses Karaoke (AI)' untuk memisahkan vokal dengan AI.";
     } else if (!aiBusy) {
       aiStatus.textContent = "Siap. Tekan tombol untuk memproses “" + currentFile.name + "”.";
     }
   }
 
-  (async function initAi() {
+  // Coba hubungi server AI sekali. Jika belum siap, ulangi tiap 3 detik
+  // supaya tombol otomatis aktif begitu server dinyalakan (tanpa reload).
+  async function initAi() {
     const found = await resolveApiBase();
     if (!found) {
-      aiStatus.innerHTML = "Server AI tidak aktif. Jalankan <code>bash tools/setup.sh</code> lalu <code>bash server/run.sh</code>, dan buka <code>http://localhost:5000</code>.";
-      return;
+      aiSticky = false;
+      aiStatus.innerHTML =
+        "Menunggu server AI… Nyalakan dengan <code>server\\run.bat</code> (Windows) " +
+        "atau <code>bash server/run.sh</code> (Linux), lalu buka <code>http://localhost:5000</code>.";
+      refreshAiButton();
+      return false;
     }
     apiBase = found.base;
     aiReady = !!found.info.ok;
+    aiSticky = false;
     if (!aiReady) {
-      aiStatus.textContent = found.info.message || "Demucs belum terpasang di server.";
-      return;
+      aiStatus.textContent = found.info.message ||
+        "Demucs belum terpasang. Jalankan tools\\setup.bat (Windows) atau bash tools/setup.sh (Linux).";
+      refreshAiButton();
+      return true; // server hidup, hanya Demucs belum siap
     }
     aiStatus.textContent = "Server AI siap (model " + found.info.model + "). Pilih lagu untuk mulai.";
     refreshAiButton();
+    return true;
+  }
+
+  (async function watchAi() {
+    if (!(await initAi())) {
+      const timer = setInterval(async () => {
+        if (await initAi()) clearInterval(timer);
+      }, 3000);
+    }
   })();
 
   aiBtn.addEventListener("click", async () => {
-    if (!currentFile || !apiBase || aiBusy) return;
+    // apiBase bisa berupa "" (satu origin) -> jangan pakai cek falsy.
+    if (!currentFile || apiBase === null || aiBusy) return;
     aiBusy = true;
+    aiSticky = true;
     refreshAiButton();
     aiProgressWrap.hidden = false;
     aiBar.style.width = "0%";
     aiBar.classList.add("is-indeterminate");
-    aiStatus.textContent = "Mengunggah lagu ke server…";
+    aiStatus.textContent = "Mengunggah lagu ke server… (" + currentFile.name + ")";
     aiDownload.hidden = true;
 
     try {
@@ -442,7 +475,11 @@
         break;
       }
 
-      aiStatus.textContent = "⚠️ " + (job.message || "Terjadi kesalahan.");
+      const message = job.message || "Terjadi kesalahan. Cek terminal server untuk detail.";
+      const detail = Array.isArray(job.log) && job.log.length
+        ? '<br><span class="ai-log">' + job.log.map(escapeHtml).join("<br>") + "</span>"
+        : "";
+      aiStatus.innerHTML = "⚠️ " + escapeHtml(message) + detail;
       aiBar.classList.remove("is-indeterminate");
       break;
     }

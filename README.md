@@ -22,7 +22,27 @@ Aplikasi punya **dua mode**:
 
 ## 🚀 Cara Menjalankan
 
-### Mode Cepat (tanpa instalasi)
+### 🪟 Windows (paling mudah — pakai file `.bat`)
+
+Prasyarat: [Python 3.10–3.12](https://www.python.org/downloads/) terpasang
+**dan** opsi *“Add Python to PATH”* dicentang saat memasang.
+
+| Tujuan | Klik dua kali | Atau lewat terminal |
+|---|---|---|
+| **Mode Cepat** (tanpa instalasi) | `start.bat` | `start.bat` |
+| **Mode AI** — pasang sekali saja | `tools\setup.bat` | `tools\setup.bat` |
+| **Mode AI** — jalankan server | `server\run.bat` | `server\run.bat` |
+
+- `start.bat` → buka 👉 `http://localhost:8000`
+- `server\run.bat` → buka 👉 `http://localhost:5000`
+
+> **Catatan Python 3.13+**: Demucs baru diuji sampai Python 3.12. Jika
+> `tools\setup.bat` gagal memasang `torch`/`demucs`, pasang Python 3.11 dari
+> python.org lalu jalankan `tools\setup.bat` lagi.
+
+### 🐧 Linux / macOS
+
+**Mode Cepat (tanpa instalasi)**
 
 ```bash
 cd /home/kevin/public_html/karaoke
@@ -31,7 +51,7 @@ python3 -m http.server 8000
 
 Buka 👉 `http://localhost:8000`
 
-### Opsi AI
+**Opsi AI**
 
 ```bash
 cd /home/kevin/public_html/karaoke
@@ -138,18 +158,22 @@ di-bypass penuh sehingga suara 100% original tanpa artefak.
 ```
 karaoke/
 ├── index.html              # Struktur UI
+├── start.bat               # 🪟 Mode cepat (Windows)
 ├── css/styles.css          # Tampilan (tema gelap karaoke)
 ├── js/worklet-source.js    # Source AudioWorklet pitch shifter (string)
 ├── js/audio-engine.js      # Graph Web Audio: splitter, cancel, pitch, reverb
 ├── js/app.js               # Logika UI & interaksi
 ├── server/
 │   ├── app.py              # Server Flask: API + sajikan halaman web
-│   ├── run.sh              # Jalankan server
+│   ├── run.sh / run.bat    # Jalankan server (Linux / Windows)
 │   ├── uploads/            # Sementara (di-ignore)
 │   └── separated/          # Hasil AI (di-ignore)
 ├── tools/
-│   ├── setup.sh            # Pasang venv + Demucs + model
-│   └── requirements.txt
+│   ├── setup.sh / setup.bat      # Pasang venv + Demucs + model
+│   ├── requirements.txt
+│   ├── karaoke_audio_patch.py    # I/O audio via soundfile (tanpa torchcodec/FFmpeg)
+│   ├── demucs_runner.py          # Jalankan Demucs dengan patch di atas
+│   └── verify_audio.py           # Verifikasi cepat setelah setup
 ├── colab/
 │   └── Karaoke_Demucs.ipynb  # Notebook Google Colab (GPU gratis)
 └── README.md
@@ -186,7 +210,13 @@ set runtime ke **GPU (T4)**, lalu jalankan sel dari atas ke bawah.
 - **RAM**: minimal 4 GB bebas (punyamu ✅)
 - **GPU**: opsional — hanya NVIDIA/CUDA yang mempercepat secara signifikan
 - **Disk**: ± 2 GB untuk paket + model
-- **Python**: 3.10–3.12
+- **Python**: 3.10–3.12 (disarankan); 3.13 biasanya jalan
+
+> **I/O audio tanpa FFmpeg.** `torchaudio` versi baru memakai *torchcodec* yang
+> membutuhkan pustaka FFmpeg — sering tidak ada di Windows. Karena itu aplikasi ini
+> memakai **soundfile** (libsndfile sudah ikut di dalam paketnya) lewat
+> `tools/karaoke_audio_patch.py`, jadi **tidak perlu memasang FFmpeg sama sekali**.
+> Didukung: WAV, FLAC, OGG, MP3. Untuk MP4/M4A tetap perlu konversi ke WAV dulu (lihat troubleshoot).
 
 ### ⏱️ Catatan performa
 
@@ -201,13 +231,15 @@ Sabar ya, dan jangan tutup terminal selama proses berjalan.
 
 ### 🧰 Troubleshooting
 
-**`Demucs keluar dengan kode 1` / `ImportError: No module named 'torchcodec'`**
-torchaudio versi baru membutuhkan `torchcodec` untuk **menyimpan** file. Sudah ditangani
-oleh `tools/setup.sh`. Jika masih muncul, pasang ulang torchcodec dari index yang sesuai:
+**`OSError: Could not load this library: ...torchcodec...\libtorchcodec_core4.dll`**
+Ini terjadi bila I/O audio memakai `torchcodec`, yang butuh pustaka FFmpeg.
+Aplikasi ini **sudah menghindarinya**: Demucs dijalankan lewat
+`tools/demucs_runner.py` yang mengaktifkan `tools/karaoke_audio_patch.py`
+(pakai **soundfile** untuk baca/tulis audio). Pastikan `soundfile` terpasang:
 ```bash
 source .venv/bin/activate
-pip install torchcodec --index-url https://download.pytorch.org/whl/cpu   # untuk CPU
-pip install torchcodec                                                    # untuk CUDA
+pip install soundfile          # Windows:  .venv\Scripts\pip install soundfile
+python tools/verify_audio.py   # harus muncul “OK - pemisahan & penyimpanan audio berfungsi.”
 ```
 
 **`OSError: libnvrtc.so.13: cannot open shared object file`**
@@ -216,11 +248,16 @@ keduanya harus satu varian. Perbaikan:
 ```bash
 KARAOKE_TORCH=cpu bash tools/setup.sh
 ```
-Script ini akan memasang `torch`, `torchaudio`, dan `torchcodec` **dari index yang sama**,
+Script ini akan memasang `torch` dan `torchaudio` **dari index yang sama**,
 serta menghapus paket `nvidia-*` yang tidak terpakai.
 
 **`Demucs belum terpasang`**
-Jalankan `bash tools/setup.sh` (periksa output akhirnya — harus muncul “✅ Pemisahan & penyimpanan berfungsi”).
+Jalankan `bash tools/setup.sh` (Windows: `tools\setup.bat`). Periksa output akhirnya —
+harus muncul “OK - pemisahan & penyimpanan audio berfungsi.”
+
+**`'python3' is not recognized` (Windows)**
+Di Windows perintahnya `python`, bukan `python3`. Cukup pakai file `.bat`:
+`start.bat` (mode cepat), `tools\setup.bat` (pasang AI), `server\run.bat` (jalankan).
 
 **Ingin hemat disk (dari ± 5 GB ke ± 2 GB)**
 Cukup pakai varian CPU (otomatis bila tidak ada GPU NVIDIA):
@@ -228,8 +265,9 @@ Cukup pakai varian CPU (otomatis bila tidak ada GPU NVIDIA):
 KARAOKE_TORCH=cpu bash tools/setup.sh
 ```
 
-**Error saat menyimpan file `.mp4`**
-Ekstrak audionya dulu dengan ffmpeg agar lebih cepat & andal:
+**Error saat memuat/menyimpan file `.mp4` / `.m4a`**
+libsndfile tidak mendukung MP4/M4A. Ekstrak audionya dulu dengan ffmpeg
+(jika sudah ada) agar lebih cepat & andal:
 ```bash
 ffmpeg -i lagu.mp4 -vn -ac 2 -ar 44100 lagu.wav
 ```

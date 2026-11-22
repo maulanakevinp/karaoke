@@ -76,7 +76,7 @@ def demucs_available() -> bool:
             return _DEMUCS_CACHE
         try:
             proc = subprocess.run(
-                [sys.executable, "-c", "import demucs, torchcodec; print(demucs.__version__)"],
+                [sys.executable, "-c", "import demucs, soundfile; print(demucs.__version__)"],
                 capture_output=True, text=True, timeout=120,
             )
             _DEMUCS_CACHE = proc.returncode == 0
@@ -110,7 +110,7 @@ def run_separation(job_id: str, input_path: Path, original_name: str) -> None:
     update_job(job_id, status="processing", progress=0, message="Menyiapkan model AI…")
 
     cmd = [
-        sys.executable, "-m", "demucs",
+        sys.executable, str(ROOT / "tools" / "demucs_runner.py"),
         "--two-stems=vocals",          # hanya pisahkan vokal vs sisanya
         "-n", MODEL,
         "-o", str(OUTPUT_DIR),
@@ -209,7 +209,7 @@ def api_status():
         "maxUploadMB": MAX_UPLOAD_MB,
         "message": (
             "Server AI siap." if ok else
-            "Demucs belum terpasang. Jalankan: bash tools/setup.sh"
+            "Demucs belum terpasang. Jalankan: tools\\setup.bat (Windows) atau bash tools/setup.sh (Linux)."
         ),
     })
 
@@ -218,7 +218,7 @@ def api_status():
 def api_separate():
     if not demucs_available():
         return jsonify({
-            "error": "Demucs belum terpasang di server. Jalankan: bash tools/setup.sh"
+            "error": "Demucs belum terpasang di server. Jalankan: tools\\setup.bat (Windows) atau bash tools/setup.sh (Linux)."
         }), 503
 
     if "file" not in request.files:
@@ -342,7 +342,7 @@ if __name__ == "__main__":
     print("=" * 60)
     print(f"   Mode AI     : {'AKTIF ✅' if has_demucs else 'TIDAK AKTIF ❌'}")
     if not has_demucs:
-        print("                  Jalankan:  bash tools/setup.sh")
+        print("                  Jalankan:  tools\\setup.bat (Windows)  atau  bash tools/setup.sh (Linux)")
     print(f"   Model       : {MODEL}")
     print(f"   Buka di     : http://localhost:{port}")
     print("=" * 60)
