@@ -2,6 +2,7 @@
 .venv/
 server/uploads/
 server/separated/
+server/library/
 __pycache__/
 *.pyc
 

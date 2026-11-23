@@ -129,11 +129,24 @@
         </div>
       </div>
 
+      <div class="card" id="libraryCard">
+        <h2>Daftar Lagu <span class="badge badge-alt">Tersimpan</span></h2>
+        <p class="muted">
+          Lagu yang sudah diproses dengan AI otomatis tersimpan di sini — putar lagi kapan saja
+          <strong>tanpa proses ulang</strong> dan tanpa menunggu.
+        </p>
+        <div id="libraryList" class="library-list"></div>
+        <div class="btn-row">
+          <button id="libraryRefresh" class="btn" type="button">🔄 Segarkan Daftar</button>
+        </div>
+        <p id="libraryStatus" class="hint">Memeriksa daftar lagu…</p>
+      </div>
+
       <div class="card" id="aiCard">
         <h2>Mode AI <span class="badge badge-alt">Kualitas Tinggi</span></h2>
         <p class="muted">
           Pisahkan vokal dengan AI (Demucs) untuk karaoke sejati — vokal benar-benar hilang.
-          Diproses di server, sekali per lagu.
+          Diproses di server, sekali per lagu, lalu <strong>tersimpan di Daftar Lagu</strong>.
         </p>
         <div class="btn-row">
           <button id="aiBtn" class="btn btn-primary" type="button" disabled>🎼 Proses Karaoke (AI)</button>

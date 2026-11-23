@@ -8,6 +8,8 @@ Aplikasi karaoke berbasis web untuk memutar lagu **MP3 / MP4** sambil:
 - 🎼 **Mode AI (Demucs)** — menghilangkan vokal secara total untuk karaoke sejati.
 - 🎤 **Vokal Panduan** — tambahkan file vokal (mis. hasil AI) dan atur volumenya sendiri,
   untuk saat kamu butuh sedikit bantuan suara saat menyanyi.
+- 📚 **Daftar Lagu (Library)** — tiap lagu yang diproses AI **tersimpan otomatis**,
+  jadi bisa diputar ulang kapan saja tanpa upload & tanpa menunggu proses lagi.
 
 Aplikasi punya **dua mode**:
 
@@ -86,6 +88,8 @@ Bisa dipaksa dengan `KARAOKE_TORCH=cpu bash tools/setup.sh` (atau `cuda`).
 4. Atur **Volume** dan **Reverb** sesuai selera.
 5. Butuh sedikit bantuan vokal? Buka kartu **Vokal Panduan** → **🎙️ Pilih file Vokal**,
    lalu naikkan **Volume Vokal** seperlunya (0% = vokal senyap).
+6. Lagu yang pernah diproses AI ada di kartu **Daftar Lagu** — klik **▶** untuk langsung
+   memutar (tanpa proses ulang).
 
 > 💡 Cara tercepat: **pilih/tarik dua file sekaligus** (lagu karaoke + file vokal) ke area lagu.
 > Aplikasi otomatis mengenali mana yang lagu dan mana yang vokal (nama berisi `vocals`).
@@ -197,7 +201,8 @@ karaoke/
 │   ├── app.py              # Server Flask: API + sajikan halaman web
 │   ├── run.sh / run.bat    # Jalankan server (Linux / Windows)
 │   ├── uploads/            # Sementara (di-ignore)
-│   └── separated/          # Hasil AI (di-ignore)
+│   ├── separated/          # Hasil mentah Demucs (di-ignore, auto-dibersihkan)
+│   └── library/            # 📚 Lagu hasil AI yang tersimpan (di-ignore)
 ├── tools/
 │   ├── setup.sh / setup.bat      # Pasang venv + Demucs + model
 │   ├── requirements.txt
@@ -224,7 +229,35 @@ Pemisahan vokal dengan AI memakai model **htdemucs**. Hasilnya file `no_vocals.w
 4. Aplikasi otomatis memutar hasil tanpa vokal, **sekaligus memuat file vokalnya
    sebagai Vokal Panduan** — tinggal naikkan slider **Volume Vokal** bila perlu
    bantuan suara.
-5. Tombol **⬇️ Unduh Hasil** dan **⬇️ Unduh Vokal** muncul untuk menyimpan kedua file.
+5. Hasilnya **otomatis masuk ke Daftar Lagu** dan tersimpan di disk, jadi lain kali
+   cukup klik **▶** di daftar — tidak perlu upload & proses ulang.
+6. Tombol **⬇️ Unduh Hasil** dan **⬇️ Unduh Vokal** muncul untuk menyimpan kedua file.
+
+### 📚 Daftar Lagu (Library)
+
+Setiap lagu yang selesai diproses AI disimpan permanen di `server/library/<id>/`:
+
+```
+server/library/
+├── index.json            # daftar lagu (judul, tanggal, nama file)
+└── <id>/
+    ├── karaoke.wav       # musik tanpa vokal
+    └── vocals.wav        # suara vokal saja
+```
+
+Di kartu **Daftar Lagu** kamu bisa:
+
+| Aksi | Cara |
+|---|---|
+| Putar ulang | klik **▶** pada lagu |
+| Ubah judul | klik **✏️** (berguna untuk hasil lama yang namanya masih berupa kode) |
+| Hapus dari daftar | klik **🗑** (file di disk ikut terhapus) |
+| Segarkan daftar | klik **🔄 Segarkan Daftar** |
+
+- Library **bertahan** walau server dimatikan/PC restart — tidak perlu proses ulang.
+- Saat server dinyalakan, hasil lama di `server/separated/` ikut diimpor otomatis.
+- Library butuh **server AI menyala**. Tanpa server, aplikasi tetap jalan untuk
+  mode cepat + Vokal Panduan dari file lokal.
 
 ### Alternatif: Google Colab (GPU gratis, lebih cepat)
 
@@ -316,6 +349,7 @@ ffmpeg -i lagu.mp4 -vn -ac 2 -ar 44100 lagu.wav
 ## 💡 Roadmap / Ide Selanjutnya
 
 - [x] Pemisahan vokal dengan AI (Demucs) untuk hasil lebih bersih.
+- [x] Daftar lagu (Library) tersimpan otomatis + vokal panduan (bantuan suara).
 - [ ] Input mikrofon + monitoring (duet dengan lagu).
 - [ ] Tampilan lirik (.lrc) dengan sinkronisasi.
 - [ ] Perekam hasil nyanyi.

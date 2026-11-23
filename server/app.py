@@ -16,6 +16,7 @@ Cara pakai:
 from __future__ import annotations
 
 import glob
+import json
 import os
 import re
 import shutil
@@ -36,6 +37,8 @@ from flask import Flask, abort, jsonify, request, send_file, send_from_directory
 ROOT = Path(__file__).resolve().parent.parent          # folder /karaoke
 UPLOAD_DIR = ROOT / "server" / "uploads"
 OUTPUT_DIR = ROOT / "server" / "separated"
+LIBRARY_DIR = ROOT / "server" / "library"             # lagu hasil AI yang tersimpan
+LIBRARY_INDEX = LIBRARY_DIR / "index.json"
 MODEL = os.environ.get("DEMUCS_MODEL", "htdemucs")
 MAX_UPLOAD_MB = int(os.environ.get("MAX_UPLOAD_MB", "250"))
 
@@ -46,6 +49,7 @@ ALLOWED_EXT = {
 
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+LIBRARY_DIR.mkdir(parents=True, exist_ok=True)
 
 app = Flask(__name__, static_folder=None)
 app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_MB * 1024 * 1024
@@ -98,10 +102,164 @@ def get_job(job_id: str) -> dict | None:
 
 
 # --------------------------------------------------------------------------- #
+# Library (lagu hasil AI yang tersimpan agar tidak perlu diproses ulang)
+# --------------------------------------------------------------------------- #
+
+LIBRARY_LOCK = threading.Lock()
+
+
+def _read_library() -> list[dict]:
+    try:
+        with LIBRARY_INDEX.open("r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, list) else []
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        return []
+
+
+def _write_library(items: list[dict]) -> None:
+    tmp = LIBRARY_INDEX.with_name("index.json.tmp")
+    with tmp.open("w", encoding="utf-8") as fh:
+        json.dump(items, fh, ensure_ascii=False, indent=2)
+    tmp.replace(LIBRARY_INDEX)
+
+
+def library_list() -> list[dict]:
+    """Daftar lagu tersimpan (yang filenya masih ada), terbaru lebih dulu."""
+    with LIBRARY_LOCK:
+        items = _read_library()
+    alive = [it for it in items if (LIBRARY_DIR / it["id"] / it["karaoke"]).exists()]
+    alive.sort(key=lambda it: it.get("created", 0), reverse=True)
+    return alive
+
+
+def library_entry(entry_id: str) -> dict | None:
+    with LIBRARY_LOCK:
+        for it in _read_library():
+            if it.get("id") == entry_id:
+                return it
+    return None
+
+
+def library_paths(entry: dict) -> tuple[Path | None, Path | None]:
+    base = LIBRARY_DIR / entry["id"]
+    kara = base / entry["karaoke"] if entry.get("karaoke") else None
+    voc = base / entry["vocals"] if entry.get("vocals") else None
+    return kara, voc
+
+
+def add_to_library(
+    entry_id: str,
+    title: str,
+    original: str,
+    karaoke_src: Path,
+    vocals_src: Path | None,
+    created: float | None = None,
+) -> dict:
+    """Pindahkan hasil pemisahan ke folder library + catat di index.json."""
+    dest = LIBRARY_DIR / entry_id
+    dest.mkdir(parents=True, exist_ok=True)
+
+    k_name = "karaoke" + Path(karaoke_src).suffix.lower()
+    shutil.move(str(karaoke_src), str(dest / k_name))
+
+    v_name = None
+    if vocals_src is not None and Path(vocals_src).exists():
+        v_name = "vocals" + Path(vocals_src).suffix.lower()
+        shutil.move(str(vocals_src), str(dest / v_name))
+
+    entry = {
+        "id": entry_id,
+        "title": title or original or entry_id,
+        "original": original or entry_id,
+        "created": created if created is not None else time.time(),
+        "karaoke": k_name,
+        "vocals": v_name,
+    }
+    with LIBRARY_LOCK:
+        items = [it for it in _read_library() if it.get("id") != entry_id]
+        items.append(entry)
+        _write_library(items)
+    return entry
+
+
+def delete_library_entry(entry_id: str) -> bool:
+    with LIBRARY_LOCK:
+        items = _read_library()
+        keep = [it for it in items if it.get("id") != entry_id]
+        found = len(keep) != len(items)
+        if found:
+            _write_library(keep)
+    target = LIBRARY_DIR / entry_id
+    if target.is_dir():
+        shutil.rmtree(target, ignore_errors=True)
+        found = True
+    return found
+
+
+def import_existing_outputs() -> int:
+    """Impor hasil pemisahan lama di server/separated agar muncul di Library."""
+    known = {it.get("id") for it in _read_library()}
+    imported = 0
+    for nv in sorted(OUTPUT_DIR.glob("**/no_vocals.*")):
+        folder = nv.parent
+        entry_id = folder.name
+        if entry_id in known:
+            continue
+        voc = next(iter(sorted(folder.glob("vocals.*"))), None)
+        try:
+            add_to_library(
+                entry_id,
+                title=f"Hasil lama {entry_id[:8]}",
+                original=entry_id,
+                karaoke_src=nv,
+                vocals_src=voc,
+                created=os.path.getmtime(nv),
+            )
+            known.add(entry_id)
+            imported += 1
+            _prune_empty_dirs(folder, OUTPUT_DIR)
+        except Exception:  # noqa: BLE001
+            pass
+    return imported
+
+
+def resolve_media(media_id: str) -> tuple[Path | None, Path | None, str]:
+    """Cari file karaoke/vokal dari job yang aktif ATAU dari Library.
+
+    Mengembalikan (karaoke_path, vocals_path, label_nama).
+    """
+    job = get_job(media_id)
+    if job and job.get("status") == "done":
+        kara = Path(job["result_path"]) if job.get("result_path") else None
+        voc = Path(job["vocals_path"]) if job.get("vocals_path") else None
+        label = Path(job.get("filename", media_id)).stem
+        return kara, voc, label
+    entry = library_entry(media_id)
+    if entry:
+        kara, voc = library_paths(entry)
+        return kara, voc, entry.get("title") or entry["id"]
+    return None, None, media_id
+
+
+# --------------------------------------------------------------------------- #
 # Pekerjaan pemisahan (berjalan di thread agar UI tidak memblokir)
 # --------------------------------------------------------------------------- #
 
 PROGRESS_RE = re.compile(r"(\d{1,3})%")
+
+
+def _prune_empty_dirs(start: Path, stop: Path) -> None:
+    """Hapus folder kosong dari `start` naik ke atas sampai `stop`."""
+    cur = start
+    while cur != stop and stop in cur.parents:
+        try:
+            if any(cur.iterdir()):
+                break
+            cur.rmdir()
+        except OSError:
+            break
+        cur = cur.parent
 
 
 def run_separation(job_id: str, input_path: Path, original_name: str) -> None:
@@ -170,26 +328,38 @@ def run_separation(job_id: str, input_path: Path, original_name: str) -> None:
             raise RuntimeError("Hasil pemisahan tidak ditemukan.")
 
         result = Path(matches[0])
-        rel = result.relative_to(OUTPUT_DIR)
 
         # Stem vokal (untuk fitur "vokal panduan" di aplikasi).
-        vocals_rel = None
-        v_matches = glob.glob(str(OUTPUT_DIR / MODEL / stem / "vocals.*"))
-        if not v_matches:
-            v_matches = sorted(
-                glob.glob(str(OUTPUT_DIR / "**" / "vocals.*"), recursive=True),
-                key=os.path.getmtime, reverse=True,
-            )
-        if v_matches:
-            vocals_rel = str(Path(v_matches[0]).relative_to(OUTPUT_DIR))
+        v_matches = sorted(
+            glob.glob(str(OUTPUT_DIR / MODEL / stem / "vocals.*"))
+            or glob.glob(str(OUTPUT_DIR / "**" / "vocals.*"), recursive=True),
+            key=os.path.getmtime,
+            reverse=True,
+        )
+        vocals = Path(v_matches[0]) if v_matches else None
+
+        # Simpan permanen ke Library agar tidak perlu proses ulang.
+        entry = add_to_library(
+            entry_id=job_id,
+            title=stem,
+            original=original_name,
+            karaoke_src=result,
+            vocals_src=vocals,
+            created=started,
+        )
+        karaoke_path, vocals_path = library_paths(entry)
+
+        # Bersihkan folder keluaran Demucs yang kini sudah kosong.
+        _prune_empty_dirs(result.parent, OUTPUT_DIR)
 
         update_job(
             job_id,
             status="done",
             progress=100,
-            message="Selesai!",
-            result_rel=str(rel),
-            vocals_rel=vocals_rel,
+            message="Selesai! Tersimpan di Library.",
+            result_path=str(karaoke_path),
+            vocals_path=str(vocals_path) if vocals_path else None,
+            library_id=entry["id"],
             elapsed=round(time.time() - started, 1),
         )
 
@@ -284,63 +454,108 @@ def api_job(job_id: str):
     }
     if job["status"] == "done":
         resp["resultUrl"] = f"/api/result/{job_id}"
-        if job.get("vocals_rel"):
+        if job.get("vocals_path"):
             resp["vocalsUrl"] = f"/api/result/{job_id}/vocals"
+        if job.get("library_id"):
+            resp["libraryId"] = job["library_id"]
     if job["status"] == "error" and job.get("log"):
         resp["log"] = job["log"]
 
     return jsonify(resp)
 
 
-@app.get("/api/result/<job_id>")
-def api_result(job_id: str):
-    job = get_job(job_id)
-    if not job or job.get("status") != "done" or not job.get("result_rel"):
+@app.get("/api/result/<media_id>")
+def api_result(media_id: str):
+    """Alirkan file karaoke (tanpa vokal) — dari job aktif atau Library."""
+    kara, _voc, label = resolve_media(media_id)
+    if not kara or not kara.exists():
         abort(404)
-    path = OUTPUT_DIR / job["result_rel"]
-    if not path.exists():
-        abort(404)
-    return send_file(path, mimetype="audio/wav", as_attachment=False,
-                     download_name="karaoke-" + job["filename"].rsplit(".", 1)[0] + ".wav")
+    return send_file(kara, mimetype="audio/wav", as_attachment=False,
+                     download_name="karaoke-" + label + ".wav")
 
 
-@app.get("/api/result/<job_id>/vocals")
-def api_result_vocals(job_id: str):
+@app.get("/api/result/<media_id>/vocals")
+def api_result_vocals(media_id: str):
     """Stem vokal saja (untuk pemutaran "vokal panduan" di browser)."""
-    job = get_job(job_id)
-    if not job or job.get("status") != "done" or not job.get("vocals_rel"):
+    _kara, voc, label = resolve_media(media_id)
+    if not voc or not voc.exists():
         abort(404)
-    path = OUTPUT_DIR / job["vocals_rel"]
-    if not path.exists():
-        abort(404)
-    return send_file(path, mimetype="audio/wav", as_attachment=False,
-                     download_name="vocals-" + Path(job["filename"]).stem + ".wav")
+    return send_file(voc, mimetype="audio/wav", as_attachment=False,
+                     download_name="vocals-" + label + ".wav")
 
 
-@app.get("/api/download/<job_id>")
-def api_download(job_id: str):
-    """Unduh hasil sebagai lampiran (untuk disimpan pemakai)."""
-    job = get_job(job_id)
-    if not job or job.get("status") != "done" or not job.get("result_rel"):
+@app.get("/api/download/<media_id>")
+def api_download(media_id: str):
+    """Unduh hasil karaoke sebagai lampiran (untuk disimpan pemakai)."""
+    kara, _voc, label = resolve_media(media_id)
+    if not kara or not kara.exists():
         abort(404)
-    path = OUTPUT_DIR / job["result_rel"]
-    if not path.exists():
-        abort(404)
-    name = "karaoke-" + Path(job["filename"]).stem + ".wav"
-    return send_file(path, mimetype="audio/wav", as_attachment=True, download_name=name)
+    return send_file(kara, mimetype="audio/wav", as_attachment=True,
+                     download_name="karaoke-" + label + ".wav")
 
 
-@app.get("/api/download/<job_id>/vocals")
-def api_download_vocals(job_id: str):
+@app.get("/api/download/<media_id>/vocals")
+def api_download_vocals(media_id: str):
     """Unduh stem vokal saja."""
-    job = get_job(job_id)
-    if not job or job.get("status") != "done" or not job.get("vocals_rel"):
+    _kara, voc, label = resolve_media(media_id)
+    if not voc or not voc.exists():
         abort(404)
-    path = OUTPUT_DIR / job["vocals_rel"]
-    if not path.exists():
-        abort(404)
-    name = "vocals-" + Path(job["filename"]).stem + ".wav"
-    return send_file(path, mimetype="audio/wav", as_attachment=True, download_name=name)
+    return send_file(voc, mimetype="audio/wav", as_attachment=True,
+                     download_name="vocals-" + label + ".wav")
+
+
+# --------------------------------------------------------------------------- #
+# Library — daftar lagu hasil AI yang tersimpan
+# --------------------------------------------------------------------------- #
+
+
+@app.get("/api/library")
+def api_library():
+    items = []
+    for entry in library_list():
+        kara, voc = library_paths(entry)
+        items.append({
+            "id": entry["id"],
+            "title": entry.get("title") or entry["id"],
+            "original": entry.get("original", ""),
+            "created": entry.get("created", 0),
+            "hasVocals": bool(voc and voc.exists()),
+            "karaokeUrl": f"/api/result/{entry['id']}",
+            "vocalsUrl": f"/api/result/{entry['id']}/vocals" if (voc and voc.exists()) else None,
+            "downloadUrl": f"/api/download/{entry['id']}",
+            "sizeBytes": (kara.stat().st_size if kara and kara.exists() else 0),
+        })
+    return jsonify({"items": items})
+
+
+@app.delete("/api/library/<entry_id>")
+def api_library_delete(entry_id: str):
+    if not delete_library_entry(entry_id):
+        return jsonify({"error": "Lagu tidak ditemukan di Library."}), 404
+    return jsonify({"ok": True})
+
+
+@app.patch("/api/library/<entry_id>")
+def api_library_rename(entry_id: str):
+    """Ganti judul lagu di Library (mis. hasil impor lama yang masih berupa kode)."""
+    data = request.get_json(silent=True) or {}
+    title = str(data.get("title", "")).strip()
+    if not title:
+        return jsonify({"error": "Judul tidak boleh kosong."}), 400
+    title = title[:120]
+
+    with LIBRARY_LOCK:
+        items = _read_library()
+        found = False
+        for it in items:
+            if it.get("id") == entry_id:
+                it["title"] = title
+                found = True
+                break
+        if not found:
+            return jsonify({"error": "Lagu tidak ditemukan di Library."}), 404
+        _write_library(items)
+    return jsonify({"ok": True, "title": title})
 
 
 @app.get("/api/models")
@@ -378,6 +593,7 @@ def too_large(_):
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", "5000"))
     has_demucs = demucs_available()
+    imported = import_existing_outputs()
     print("=" * 60)
     print("🎤 Karaoke Studio — Server AI")
     print("=" * 60)
@@ -385,6 +601,9 @@ if __name__ == "__main__":
     if not has_demucs:
         print("                  Jalankan:  tools\\setup.bat (Windows)  atau  bash tools/setup.sh (Linux)")
     print(f"   Model       : {MODEL}")
+    print(f"   Library     : {len(library_list())} lagu tersimpan"
+          + (f" (+{imported} diimpor)" if imported else ""))
+    print(f"   Folder      : {LIBRARY_DIR}")
     print(f"   Buka di     : http://localhost:{port}")
     print("=" * 60)
     app.run(host="0.0.0.0", port=port, threaded=True)

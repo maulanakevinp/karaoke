@@ -321,6 +321,65 @@ code {
 }
 .btn[disabled] { opacity: 0.5; cursor: not-allowed; }
 
+/* Library (daftar lagu tersimpan) */
+.library-list {
+  margin-top: 14px;
+  display: grid;
+  gap: 8px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+.lib-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: #131a2b;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.lib-item:hover { border-color: #33415f; background: #16203a; }
+.lib-item.is-active {
+  border-color: var(--accent);
+  background: rgba(124, 92, 255, 0.16);
+}
+.lib-item .lib-play {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: var(--card-2);
+  color: var(--text);
+  cursor: pointer;
+  font-size: 0.8rem;
+  display: grid;
+  place-items: center;
+}
+.lib-item .lib-play:hover { background: #212a3f; }
+.lib-item .lib-meta { flex: 1; min-width: 0; }
+.lib-item .lib-title {
+  display: block;
+  font-size: 0.88rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lib-item .lib-sub { display: block; font-size: 0.72rem; color: #7b89a3; margin-top: 2px; }
+.lib-item .lib-del {
+  flex: none;
+  background: none;
+  border: none;
+  color: #7b89a3;
+  cursor: pointer;
+  font-size: 0.9rem;
+  padding: 4px 6px;
+  border-radius: 8px;
+}
+.lib-item .lib-del:hover { color: var(--accent-2); background: rgba(255, 77, 141, 0.12); }
+.library-empty { font-size: 0.8rem; color: #7b89a3; padding: 6px 2px; }
+
 .ai-log {
   display: block;
   margin-top: 8px;

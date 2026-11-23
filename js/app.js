@@ -46,6 +46,9 @@
   const guideVol = $("guideVol");
   const guideVolVal = $("guideVolVal");
   const guideStatus = $("guideStatus");
+  const libraryList = $("libraryList");
+  const libraryRefresh = $("libraryRefresh");
+  const libraryStatus = $("libraryStatus");
 
   const engine = new KaraokeEngine();
 
@@ -63,6 +66,8 @@
   let guideName = "";
   let guideDriftWarned = false;
   let pendingGuideFile = null;  // file vokal yang menunggu lagu utama selesai dimuat
+  let libraryItems = [];
+  let activeLibraryId = null;
 
   placeholder.classList.add("no-media");
 
@@ -124,6 +129,7 @@
     aiDownload.hidden = true;
     if (aiVocalDownload) aiVocalDownload.hidden = true;
     aiSticky = false;
+    markLibraryActive(null);
     refreshAiButton();
 
     // Lagu utama berganti → file vokal lama tidak lagi cocok.
@@ -525,6 +531,190 @@
     engine.setReverb(Number(reverb.value));
   });
 
+  // ---------- Daftar Lagu (Library) ----------
+
+  function fmtDate(sec) {
+    if (!sec) return "";
+    try {
+      return new Date(sec * 1000).toLocaleDateString();
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function markLibraryActive(id) {
+    activeLibraryId = id;
+    libraryList.querySelectorAll(".lib-item").forEach((el) => {
+      el.classList.toggle("is-active", el.dataset.id === id);
+    });
+  }
+
+  function renderLibrary(items) {
+    libraryItems = items || [];
+    libraryList.innerHTML = "";
+    if (!libraryItems.length) {
+      libraryStatus.textContent =
+        "Belum ada lagu tersimpan. Proses lagu dengan Mode AI, lalu hasilnya akan muncul di sini otomatis.";
+      return;
+    }
+    libraryStatus.textContent = libraryItems.length + " lagu tersimpan — klik ▶ untuk memutar (tidak perlu proses ulang).";
+    libraryItems.forEach((entry) => {
+      const row = document.createElement("div");
+      row.className = "lib-item";
+      row.dataset.id = entry.id;
+
+      const play = document.createElement("button");
+      play.className = "lib-play";
+      play.type = "button";
+      play.textContent = "▶";
+      play.title = "Putar lagu ini";
+      play.addEventListener("click", () => loadLibrarySong(entry));
+
+      const meta = document.createElement("div");
+      meta.className = "lib-meta";
+      const title = document.createElement("span");
+      title.className = "lib-title";
+      title.textContent = entry.title || "Tanpa judul";
+      const sub = document.createElement("span");
+      sub.className = "lib-sub";
+      const bits = [];
+      if (entry.created) bits.push(fmtDate(entry.created));
+      if (entry.hasVocals) bits.push("vokal tersedia");
+      bits.push("siap diputar");
+      sub.textContent = bits.join(" · ");
+      meta.appendChild(title);
+      meta.appendChild(sub);
+
+      const del = document.createElement("button");
+      del.className = "lib-del";
+      del.type = "button";
+      del.textContent = "🗑";
+      del.title = "Hapus dari daftar";
+      del.addEventListener("click", () => deleteLibrarySong(entry));
+
+      const ren = document.createElement("button");
+      ren.className = "lib-del";
+      ren.type = "button";
+      ren.textContent = "✏️";
+      ren.title = "Ubah judul";
+      ren.addEventListener("click", () => renameLibrarySong(entry));
+
+      row.appendChild(play);
+      row.appendChild(meta);
+      row.appendChild(ren);
+      row.appendChild(del);
+      libraryList.appendChild(row);
+    });
+    markLibraryActive(activeLibraryId);
+  }
+
+  async function refreshLibrary() {
+    if (apiBase === null) {
+      libraryStatus.textContent =
+        "Butuh server AI untuk daftar lagu. Nyalakan server\\run.bat (Windows) atau bash server/run.sh (Linux).";
+      return;
+    }
+    try {
+      const res = await fetch(apiBase + "/api/library", { method: "GET" });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const data = await res.json();
+      renderLibrary(data.items || []);
+    } catch (err) {
+      libraryStatus.textContent = "⚠️ Gagal memuat daftar lagu: " + err.message;
+    }
+  }
+
+  async function renameLibrarySong(entry) {
+    const next = prompt("Judul lagu:", entry.title || "");
+    if (next === null) return;
+    const title = next.trim();
+    if (!title) return;
+    try {
+      const res = await fetch(apiBase + "/api/library/" + entry.id, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title }),
+      });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      if (activeLibraryId === entry.id) {
+        const titleEl = placeholder.querySelector(".ph-title");
+        if (titleEl) titleEl.innerHTML = "<strong>" + escapeHtml(title) + "</strong>";
+        if (guideReady) guideName = "Vokal — " + title;
+      }
+      await refreshLibrary();
+    } catch (err) {
+      libraryStatus.textContent = "⚠️ Gagal mengubah judul: " + err.message;
+    }
+  }
+
+  async function deleteLibrarySong(entry) {
+    if (!confirm("Hapus \"" + (entry.title || entry.id) + "\" dari daftar lagu?")) return;
+    try {
+      const res = await fetch(apiBase + "/api/library/" + entry.id, { method: "DELETE" });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      if (activeLibraryId === entry.id) {
+        activeLibraryId = null;
+        clearGuide();
+        video.removeAttribute("src");
+        try { video.load(); } catch (_) { /* noop */ }
+        hasMedia = false;
+        currentFile = null;
+        placeholder.classList.add("no-media");
+        refreshAiButton();
+      }
+      await refreshLibrary();
+    } catch (err) {
+      libraryStatus.textContent = "⚠️ Gagal menghapus: " + err.message;
+    }
+  }
+
+  /** Putar lagu dari Library: karaoke sebagai lagu utama + vokal sebagai bantuan. */
+  async function loadLibrarySong(entry) {
+    if (objectUrl) { URL.revokeObjectURL(objectUrl); objectUrl = null; }
+    currentFile = null;                 // tidak perlu diproses AI lagi
+    aiDownload.hidden = true;
+    if (aiVocalDownload) {
+      aiVocalDownload.hidden = !entry.hasVocals;
+      if (entry.hasVocals) aiVocalDownload.href = apiBase + entry.downloadUrl + "/vocals";
+    }
+    if (entry.downloadUrl) {
+      aiDownload.href = apiBase + entry.downloadUrl;
+      aiDownload.hidden = false;
+    }
+    aiSticky = false;
+    refreshAiButton();
+
+    clearGuide();
+    video.src = apiBase + entry.karaokeUrl;
+    video.load();
+    video.classList.remove("is-video");
+    placeholder.classList.add("is-audio");
+    placeholder.classList.remove("no-media");
+
+    const titleEl = placeholder.querySelector(".ph-title");
+    if (titleEl) titleEl.innerHTML = "<strong>" + escapeHtml(entry.title || "Lagu tersimpan") + "</strong>";
+
+    hasMedia = true;
+    resizeCanvas();
+    await ensureEngine();
+    markLibraryActive(entry.id);
+    libraryStatus.textContent = "Memutar dari daftar: " + (entry.title || entry.id);
+
+    // Hasil AI sudah tanpa vokal → peredam dimatikan.
+    vocal.value = "0";
+    vocal.dispatchEvent(new Event("input"));
+    if (soloBtn.getAttribute("aria-pressed") === "true") soloBtn.click();
+
+    try { await video.play(); } catch (_) { /* noop */ }
+
+    if (entry.hasVocals && entry.vocalsUrl) {
+      await loadGuideUrl(apiBase + entry.vocalsUrl, "Vokal — " + (entry.title || ""));
+      if (!video.paused) { try { await guide.play(); } catch (_) { /* noop */ } }
+    }
+  }
+
+  libraryRefresh.addEventListener("click", refreshLibrary);
+
   // ---------- Mode AI (Demucs) ----------
 
   async function resolveApiBase() {
@@ -579,6 +769,7 @@
     apiBase = found.base;
     aiReady = !!found.info.ok;
     aiSticky = false;
+    refreshLibrary();
     if (!aiReady) {
       aiStatus.textContent = found.info.message ||
         "Demucs belum terpasang. Jalankan tools\\setup.bat (Windows) atau bash tools/setup.sh (Linux).";
@@ -604,6 +795,8 @@
     aiBusy = true;
     aiSticky = true;
     refreshAiButton();
+    activeLibraryId = null;
+    libraryList.querySelectorAll(".lib-item").forEach((el) => el.classList.remove("is-active"));
     aiProgressWrap.hidden = false;
     aiBar.style.width = "0%";
     aiBar.classList.add("is-indeterminate");
@@ -663,6 +856,8 @@
           }
         }
         await playAiResult(apiBase + job.resultUrl, jobId, job.vocalsUrl ? apiBase + job.vocalsUrl : null);
+        await refreshLibrary();
+        markLibraryActive(job.libraryId || jobId);
         break;
       }
 
