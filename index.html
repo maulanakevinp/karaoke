@@ -17,20 +17,21 @@
       </div>
     </div>
     <button id="loadBtn" class="btn btn-primary" type="button">Pilih Lagu (MP3 / MP4)</button>
-    <input type="file" id="fileInput" accept="audio/*,video/*" hidden />
+    <input type="file" id="fileInput" accept="audio/*,video/*" multiple hidden />
   </header>
 
   <main>
     <section class="player">
       <div id="dropZone" class="stage" tabindex="0" role="button" aria-label="Tarik file lagu ke sini">
         <video id="video" playsinline></video>
+        <audio id="vocalTrack" preload="auto"></audio>
 
         <div id="placeholder" class="placeholder">
           <canvas id="viz" class="viz" aria-hidden="true"></canvas>
           <div class="ph-text">
             <div class="ph-icon" aria-hidden="true">🎵</div>
             <p class="ph-title"><strong>Pilih atau tarik file lagu ke sini</strong></p>
-            <p class="muted ph-sub">Format: MP3 · M4A · WAV · MP4 (video). Mode cepat diproses 100% di perangkat kamu.</p>
+            <p class="muted ph-sub">Format: MP3 · M4A · WAV · MP4 (video). Mode cepat diproses 100% di perangkat kamu. Boleh pilih/tarik <strong>dua file sekaligus</strong> (lagu + vokal) untuk bantuan vokal.</p>
           </div>
         </div>
 
@@ -81,6 +82,27 @@
       </div>
 
       <div class="card">
+        <h2>Vokal Panduan <span class="badge badge-alt">Opsional</span></h2>
+        <p class="muted">
+          Punya file <strong>vokal</strong> (mis. <code>vocals.wav</code> dari Demucs / Colab)?
+          Tambahkan di sini sebagai <em>bantuan vokal</em> — volumenya bisa kamu atur sendiri,
+          jadi tetap terasa seperti karaoke.
+        </p>
+        <div class="btn-row">
+          <button id="guideBtn" class="btn" type="button">🎙️ Pilih file Vokal</button>
+          <button id="guideClearBtn" class="btn" type="button" hidden>Hapus vokal</button>
+          <input type="file" id="guideFileInput" accept="audio/*" hidden />
+        </div>
+        <div class="slider-row">
+          <label class="lbl" for="guideVol">Volume Vokal</label>
+          <input id="guideVol" type="range" min="0" max="100" step="1" value="30" aria-label="Volume vokal panduan" disabled />
+          <output id="guideVolVal" class="val">30%</output>
+        </div>
+        <p class="hint">Pakai lagu <strong>tanpa vokal</strong> sebagai lagu utama (mis. hasil AI), lalu naikkan slider ini sedikit bila butuh bantuan melodi/nada vokal.</p>
+        <p id="guideStatus" class="hint">Belum ada file vokal.</p>
+      </div>
+
+      <div class="card">
         <h2>Nada Dasar (Key)</h2>
         <p class="muted">
           Naik/turunkan nada lagu <strong>tanpa mengubah tempo</strong>. Cocokkan dengan jangkauan suara kamu.
@@ -116,6 +138,7 @@
         <div class="btn-row">
           <button id="aiBtn" class="btn btn-primary" type="button" disabled>🎼 Proses Karaoke (AI)</button>
           <a id="aiDownload" class="btn" href="#" download hidden>⬇️ Unduh Hasil</a>
+          <a id="aiVocalDownload" class="btn" href="#" download hidden>⬇️ Unduh Vokal</a>
         </div>
         <div id="aiProgressWrap" class="ai-progress" hidden>
           <div class="ai-bar"><div id="aiBar" class="ai-bar-fill"></div></div>

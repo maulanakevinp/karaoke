@@ -15,6 +15,8 @@
  *        |                                           |
  *        +----------- merger <-----------------------+
  *                        |
+ *      guide vokal ----->|  (digabung setelah cancel, tidak ikut teredam)
+ *                        |
  *                pitch-shift (AudioWorklet)
  *                        |
  *             +----------+----------+
@@ -35,6 +37,10 @@
       this.ctx = null;
       this.mediaEl = null;
       this.source = null;
+
+      this.guideMediaEl = null;
+      this.guideSource = null;
+      this.guideGain = null;
 
       this.splitter = null;
       this.inL = null;
@@ -65,6 +71,7 @@
       this._reverb = 0;
       this._solo = false;
       this._bassProtect = 0.2;
+      this._guideVolume = 0.3;
 
       this.ready = false;
     }
@@ -134,6 +141,13 @@
       this.makeup = ctx.createGain();
       this.makeup.gain.value = 1;
 
+      // Jalur "Vokal Panduan": file vokal terpisah (stem vocals) yang digabung
+      // SETELAH peredam center-cancel, sehingga tidak ikut teredam dan tetap
+      // melewati pitch-shift + limiter + volume master.
+      this.guideGain = ctx.createGain();
+      this.guideGain.gain.value = 0;
+      this.guideGain.connect(this.makeup);
+
       // Limiter pengaman supaya tidak clipping saat makeup gain aktif.
       this.limiter = ctx.createDynamicsCompressor();
       this.limiter.threshold.value = -1.5;
@@ -199,6 +213,7 @@
       this._applyVolume();
       this._applyPitch();
       this._applyReverb();
+      this._applyGuideVolume();
     }
 
     /** Impulse response reverb (noise yang melemah), dibuat tanpa file eksternal. */
@@ -238,6 +253,32 @@
         this.mediaEl = mediaEl;
       }
       await this.resume();
+    }
+
+    /**
+     * Hubungkan elemen media KEDUA berisi file vokal (stem "vocals").
+     * Sinyalnya digabung setelah peredam vokal → tidak ikut teredam.
+     */
+    async attachGuide(mediaEl) {
+      if (!this.ctx || !this.ready) {
+        throw new Error("Engine belum siap. Panggil attach() lebih dulu.");
+      }
+      // createMediaElementSource hanya boleh sekali per elemen, jadi node sumber
+      // dibuat sekali lalu dipakai ulang (elemen selalu sama: #vocalTrack).
+      if (!this.guideSource) {
+        this.guideSource = this.ctx.createMediaElementSource(mediaEl);
+        this.guideSource.connect(this.guideGain);
+        this.guideMediaEl = mediaEl;
+      }
+      this._applyGuideVolume();
+      await this.resume();
+    }
+
+    /** Bisukan file vokal (elemen tetap tersambung agar bisa dipakai ulang). */
+    detachGuide() {
+      if (this.guideGain && this.ctx) {
+        this.guideGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.02);
+      }
     }
 
     async resume() {
@@ -288,6 +329,12 @@
       if (this.ready) this._applyBassProtection();
     }
 
+    /** v: 0..1 — volume file vokal panduan (bantuan menyanyi). */
+    setGuideVolume(v) {
+      this._guideVolume = Math.min(1, Math.max(0, v));
+      if (this.ready) this._applyGuideVolume();
+    }
+
     // ---- Internal ----
 
     _applyReduction() {
@@ -331,6 +378,12 @@
       const t = this.ctx.currentTime;
       this.wet.gain.setTargetAtTime(this._reverb * 0.9, t, 0.02);
       this.dry.gain.setTargetAtTime(1, t, 0.02);
+    }
+
+    _applyGuideVolume() {
+      if (!this.guideGain) return;
+      const t = this.ctx.currentTime;
+      this.guideGain.gain.setTargetAtTime(this._guideVolume, t, 0.02);
     }
   }
 

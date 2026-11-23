@@ -171,12 +171,25 @@ def run_separation(job_id: str, input_path: Path, original_name: str) -> None:
 
         result = Path(matches[0])
         rel = result.relative_to(OUTPUT_DIR)
+
+        # Stem vokal (untuk fitur "vokal panduan" di aplikasi).
+        vocals_rel = None
+        v_matches = glob.glob(str(OUTPUT_DIR / MODEL / stem / "vocals.*"))
+        if not v_matches:
+            v_matches = sorted(
+                glob.glob(str(OUTPUT_DIR / "**" / "vocals.*"), recursive=True),
+                key=os.path.getmtime, reverse=True,
+            )
+        if v_matches:
+            vocals_rel = str(Path(v_matches[0]).relative_to(OUTPUT_DIR))
+
         update_job(
             job_id,
             status="done",
             progress=100,
             message="Selesai!",
             result_rel=str(rel),
+            vocals_rel=vocals_rel,
             elapsed=round(time.time() - started, 1),
         )
 
@@ -271,6 +284,8 @@ def api_job(job_id: str):
     }
     if job["status"] == "done":
         resp["resultUrl"] = f"/api/result/{job_id}"
+        if job.get("vocals_rel"):
+            resp["vocalsUrl"] = f"/api/result/{job_id}/vocals"
     if job["status"] == "error" and job.get("log"):
         resp["log"] = job["log"]
 
@@ -289,6 +304,19 @@ def api_result(job_id: str):
                      download_name="karaoke-" + job["filename"].rsplit(".", 1)[0] + ".wav")
 
 
+@app.get("/api/result/<job_id>/vocals")
+def api_result_vocals(job_id: str):
+    """Stem vokal saja (untuk pemutaran "vokal panduan" di browser)."""
+    job = get_job(job_id)
+    if not job or job.get("status") != "done" or not job.get("vocals_rel"):
+        abort(404)
+    path = OUTPUT_DIR / job["vocals_rel"]
+    if not path.exists():
+        abort(404)
+    return send_file(path, mimetype="audio/wav", as_attachment=False,
+                     download_name="vocals-" + Path(job["filename"]).stem + ".wav")
+
+
 @app.get("/api/download/<job_id>")
 def api_download(job_id: str):
     """Unduh hasil sebagai lampiran (untuk disimpan pemakai)."""
@@ -299,6 +327,19 @@ def api_download(job_id: str):
     if not path.exists():
         abort(404)
     name = "karaoke-" + Path(job["filename"]).stem + ".wav"
+    return send_file(path, mimetype="audio/wav", as_attachment=True, download_name=name)
+
+
+@app.get("/api/download/<job_id>/vocals")
+def api_download_vocals(job_id: str):
+    """Unduh stem vokal saja."""
+    job = get_job(job_id)
+    if not job or job.get("status") != "done" or not job.get("vocals_rel"):
+        abort(404)
+    path = OUTPUT_DIR / job["vocals_rel"]
+    if not path.exists():
+        abort(404)
+    name = "vocals-" + Path(job["filename"]).stem + ".wav"
     return send_file(path, mimetype="audio/wav", as_attachment=True, download_name=name)
 
 

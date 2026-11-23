@@ -6,6 +6,8 @@ Aplikasi karaoke berbasis web untuk memutar lagu **MP3 / MP4** sambil:
 - 🎹 **Mengatur nada dasar (key)** lagu naik/turun **tanpa mengubah tempo**.
 - 🔊 Volume master + bonus **reverb/echo** ala panggung karaoke.
 - 🎼 **Mode AI (Demucs)** — menghilangkan vokal secara total untuk karaoke sejati.
+- 🎤 **Vokal Panduan** — tambahkan file vokal (mis. hasil AI) dan atur volumenya sendiri,
+  untuk saat kamu butuh sedikit bantuan suara saat menyanyi.
 
 Aplikasi punya **dua mode**:
 
@@ -82,6 +84,11 @@ Bisa dipaksa dengan `KARAOKE_TORCH=cpu bash tools/setup.sh` (atau `cuda`).
    - `Vokal Hilang` → vokal diredam maksimal (100%).
 3. Gunakan **Nada Dasar** untuk menyesuaikan key dengan suara kamu (−6 s/d +6 nada).
 4. Atur **Volume** dan **Reverb** sesuai selera.
+5. Butuh sedikit bantuan vokal? Buka kartu **Vokal Panduan** → **🎙️ Pilih file Vokal**,
+   lalu naikkan **Volume Vokal** seperlunya (0% = vokal senyap).
+
+> 💡 Cara tercepat: **pilih/tarik dua file sekaligus** (lagu karaoke + file vokal) ke area lagu.
+> Aplikasi otomatis mengenali mana yang lagu dan mana yang vokal (nama berisi `vocals`).
 
 ### Shortcut keyboard
 | Tombol | Fungsi |
@@ -151,6 +158,29 @@ sampel dibaca ulang dengan kecepatan berbeda lalu dua pembaca di-crossfade denga
 window segitiga. Hasilnya nada berubah, **tempo tetap**. Saat nilai 0, processor
 di-bypass penuh sehingga suara 100% original tanpa artefak.
 
+### 3. Vokal panduan (bantuan vokal)
+
+Hasil pemisahan AI sebenarnya terdiri dari **dua file**: `no_vocals` (musik) dan
+`vocals` (suara vokal saja). Kamu bisa memuat keduanya sekaligus di aplikasi:
+
+- **Lagu utama** = file `no_vocals` (atau lagu biasa).
+- **Vokal panduan** = file `vocals`, dimasukkan ke kartu **Vokal Panduan**
+  (tombol 🎙️ atau pilih dua file sekaligus).
+
+Cara kerjanya:
+
+- File vokal **tidak** melewati peredam center-cancel — jadi vokal tetap utuh
+  walaupun lagu utama sedang diredam.
+- Sinyalnya tetap melewati **pitch-shift**, **limiter**, dan **volume master**,
+  sehingga perubahan nada dasar ikut berlaku pada vokal (tetap selaras dengan musik).
+- Vokal **disinkronkan** dengan lagu utama (koreksi selisih otomatis tiap 300 ms,
+  toleransi ±80 ms), jadi play / pause / geser posisi selalu bersama.
+- Slider **Volume Vokal** mengatur bantuan vokal: `0%` = senyap total (karaoke
+  murni), naikkan sedikit bila kamu kehilangan nada/melodi.
+
+> Bila durasi file vokal berbeda jauh dari lagu utama, aplikasi menampilkan
+> peringatan — biasanya pertanda file vokal bukan pasangan lagu tersebut.
+
 ---
 
 ## 📁 Struktur
@@ -191,12 +221,21 @@ Pemisahan vokal dengan AI memakai model **htdemucs**. Hasilnya file `no_vocals.w
 1. Muat lagu seperti biasa (mode cepat).
 2. Tekan **“🎼 Proses Karaoke (AI)”** di kartu *Mode AI*.
 3. Tunggu progres (dengan GPU ± 30 detik, CPU ± 5–10 menit).
-4. Aplikasi otomatis memutar hasil tanpa vokal. Tombol **Unduh Hasil** muncul untuk menyimpan file.
+4. Aplikasi otomatis memutar hasil tanpa vokal, **sekaligus memuat file vokalnya
+   sebagai Vokal Panduan** — tinggal naikkan slider **Volume Vokal** bila perlu
+   bantuan suara.
+5. Tombol **⬇️ Unduh Hasil** dan **⬇️ Unduh Vokal** muncul untuk menyimpan kedua file.
 
 ### Alternatif: Google Colab (GPU gratis, lebih cepat)
 
 Buka `colab/Karaoke_Demucs.ipynb` di [colab.research.google.com](https://colab.research.google.com),
 set runtime ke **GPU (T4)**, lalu jalankan sel dari atas ke bawah.
+Notebook menghasilkan **dua file**: `karaoke-<lagu>.wav` (tanpa vokal) dan
+`vocals-<lagu>.wav` (vokal saja).
+
+**Memakai hasil Colab (dua file):** buka Karaoke Studio, lalu pilih/tarik **kedua file
+sekaligus** ke area lagu — aplikasi otomatis memakai file `vocals-*` sebagai Vokal Panduan.
+Atau: pilih file `karaoke-*` dulu, lalu tekan **🎙️ Pilih file Vokal** dan pilih file `vocals-*`.
 
 | | Demucs lokal | Colab gratis |
 |---|---|---|

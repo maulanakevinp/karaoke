@@ -35,9 +35,17 @@
   const bassGuardVal = $("bassGuardVal");
   const aiBtn = $("aiBtn");
   const aiDownload = $("aiDownload");
+  const aiVocalDownload = $("aiVocalDownload");
   const aiStatus = $("aiStatus");
   const aiBar = $("aiBar");
   const aiProgressWrap = $("aiProgressWrap");
+  const guide = $("vocalTrack");
+  const guideBtn = $("guideBtn");
+  const guideClearBtn = $("guideClearBtn");
+  const guideFileInput = $("guideFileInput");
+  const guideVol = $("guideVol");
+  const guideVolVal = $("guideVolVal");
+  const guideStatus = $("guideStatus");
 
   const engine = new KaraokeEngine();
 
@@ -50,6 +58,11 @@
   let aiReady = false;
   let aiBusy = false;
   let aiSticky = false;  // true = pesan status dimiliki alur proses AI (jangan ditimpa)
+  let guideUrl = null;   // object URL file vokal (bila dipilih dari disk)
+  let guideReady = false;
+  let guideName = "";
+  let guideDriftWarned = false;
+  let pendingGuideFile = null;  // file vokal yang menunggu lagu utama selesai dimuat
 
   placeholder.classList.add("no-media");
 
@@ -91,7 +104,7 @@
 
   // ---------- Memuat file ----------
 
-  async function loadFile(file) {
+  async function loadFile(file, guideFile) {
     if (!file) return;
     const isMedia =
       (file.type && (file.type.startsWith("audio/") || file.type.startsWith("video/"))) ||
@@ -109,8 +122,13 @@
 
     currentFile = file;
     aiDownload.hidden = true;
+    if (aiVocalDownload) aiVocalDownload.hidden = true;
     aiSticky = false;
     refreshAiButton();
+
+    // Lagu utama berganti → file vokal lama tidak lagi cocok.
+    clearGuide();
+    if (guideFile) pendingGuideFile = guideFile;
 
     const isVideo = (file.type && file.type.startsWith("video/")) || /\.(mp4|webm|mov|m4v)$/i.test(file.name);
     video.classList.toggle("is-video", isVideo);
@@ -136,6 +154,13 @@
 
     // Deteksi kalau lagunya mono (berjalan di latar, tidak menghambat playback).
     analyzeStereo(file);
+
+    // Bila ikut terpilih sekaligus, pasang file vokal panduan setelah lagu utama.
+    if (pendingGuideFile) {
+      const gf = pendingGuideFile;
+      pendingGuideFile = null;
+      loadGuideFile(gf);
+    }
   }
 
   /**
@@ -192,6 +217,138 @@
     vocalNotice.hidden = false;
   }
 
+  // ---------- Vokal Panduan (bantuan vokal) ----------
+
+  /** Perkirakan nama file vokal (stem "vocals"), bukan lagu utuh. */
+  function looksLikeGuideVocal(name) {
+    const n = String(name).toLowerCase();
+    if (/no[ _-]?vocals|instrumental|karaoke|minus[ _-]?one/.test(n)) return false;
+    return /vocals?|vokal|acapella|a\s?cappella/.test(n);
+  }
+
+  async function loadGuideFile(file) {
+    if (!file) return;
+    const isAudio =
+      (file.type && file.type.startsWith("audio/")) ||
+      /\.(mp3|m4a|aac|wav|ogg|flac|opus)$/i.test(file.name);
+    if (!isAudio) {
+      alert("File vokal harus berupa audio (WAV / MP3 / M4A / FLAC).");
+      return;
+    }
+    if (guideUrl) { URL.revokeObjectURL(guideUrl); guideUrl = null; }
+    guideUrl = URL.createObjectURL(file);
+    await startGuide(guideUrl, file.name);
+  }
+
+  /** Pakai URL langsung (mis. hasil AI dari server). */
+  async function loadGuideUrl(url, name) {
+    if (guideUrl) { URL.revokeObjectURL(guideUrl); guideUrl = null; }
+    await startGuide(url, name);
+  }
+
+  async function startGuide(src, name) {
+    guide.src = src;
+    guide.load();
+    guideName = name || "vokal";
+    guideDriftWarned = false;
+    if (!hasMedia) {
+      guideReady = false;
+      guideVol.disabled = true;
+      guideStatus.textContent =
+        "File vokal terpasang (" + guideName + "). Pilih lagu utama dulu supaya bisa diputar bersama.";
+      return;
+    }
+    await ensureEngine();
+    await engine.attachGuide(guide);
+    engine.setGuideVolume(Number(guideVol.value) / 100);
+    guideVol.disabled = false;
+    guideClearBtn.hidden = false;
+    guideReady = true;
+    syncGuide(true);
+    if (!video.paused) { try { await guide.play(); } catch (_) { /* noop */ } }
+    guideStatus.innerHTML =
+      "✅ Vokal panduan: <strong>" + escapeHtml(guideName) + "</strong>. " +
+      "Atur <em>Volume Vokal</em> di atas (0% = vokal senyap).";
+  }
+
+  function clearGuide() {
+    if (guideReady || guide.src) {
+      try { guide.pause(); } catch (_) { /* noop */ }
+      engineerDetachGuide();
+      guide.removeAttribute("src");
+      try { guide.load(); } catch (_) { /* noop */ }
+    }
+    if (guideUrl) { URL.revokeObjectURL(guideUrl); guideUrl = null; }
+    guideReady = false;
+    guideName = "";
+    guideClearBtn.hidden = true;
+    guideVol.disabled = true;
+    guideStatus.textContent = "Belum ada file vokal.";
+  }
+
+  function engineerDetachGuide() {
+    try { engine.detachGuide(); } catch (_) { /* noop */ }
+  }
+
+  /** Samakan posisi vokal dengan lagu utama. */
+  function syncGuide(force) {
+    if (!guideReady) return;
+    const t = video.currentTime || 0;
+    const drift = Math.abs((guide.currentTime || 0) - t);
+    if (!force && drift < 0.08) return;
+    if (drift > 0.5 && !force && !guideDriftWarned) {
+      guideDriftWarned = true;
+      setTimeout(() => { guideDriftWarned = false; }, 3000);
+    }
+    let target = t;
+    if (isFinite(guide.duration) && guide.duration > 0) target = Math.min(t, guide.duration);
+    try { guide.currentTime = target; } catch (_) { /* metadata belum siap */ }
+  }
+
+  function toastGuide(msg) {
+    guideStatus.innerHTML = msg;
+  }
+
+  // Deteksi ketidakcocokan durasi (pertanda file vokal bukan pasangan lagu ini).
+  function checkGuideMatch() {
+    if (!guideReady) return;
+    if (!isFinite(guide.duration) || !isFinite(video.duration)) return;
+    // ensureEngine terpasang bila sudah diputar; cek hanya setelah keduanya siap.
+    const diff = Math.abs(guide.duration - video.duration);
+    if (diff > 1.5) {
+      toastGuide(
+        "⚠️ Durasi vokal (" + fmtTime(guide.duration) + ") berbeda jauh dari lagu (" +
+        fmtTime(video.duration) + "). Pastikan file vokal berasal dari lagu yang sama."
+      );
+    }
+  }
+
+  // Koreksi drift berkala saat diputar. Ikut mengoreksi status play/pause.
+  setInterval(() => {
+    if (!guideReady) return;
+    if (video.paused) {
+      if (!guide.paused) guide.pause();
+      return;
+    }
+    if (guide.paused) { try { guide.play(); } catch (_) { /* noop */ } }
+    syncGuide(false);
+    if (guide.playbackRate !== video.playbackRate) guide.playbackRate = video.playbackRate;
+  }, 300);
+
+  guideBtn.addEventListener("click", () => guideFileInput.click());
+  guideFileInput.addEventListener("change", () => {
+    const f = guideFileInput.files && guideFileInput.files[0];
+    guideFileInput.value = "";
+    if (f) loadGuideFile(f);
+  });
+  guideClearBtn.addEventListener("click", () => clearGuide());
+  guideVol.addEventListener("input", () => {
+    const v = Number(guideVol.value);
+    guideVolVal.textContent = v + "%";
+    engine.setGuideVolume(v / 100);
+  });
+  guide.addEventListener("loadedmetadata", checkGuideMatch);
+
   function escapeHtml(s) {
     return String(s).replace(/[&<>"']/g, (c) => ({
       "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
@@ -206,8 +363,21 @@
     if (!hasMedia) fileInput.click();
   });
 
+  /** Muat 1 atau 2 file: bila ada dua, yang berbau "vokal" jadi jalur panduan. */
+  function loadFromFiles(files) {
+    const list = Array.from(files || []);
+    if (!list.length) return;
+    if (list.length === 1) {
+      loadFile(list[0]);
+      return;
+    }
+    const guideFile = list.find((f) => looksLikeGuideVocal(f.name));
+    const mainFile = list.find((f) => f !== guideFile) || list[0];
+    loadFile(mainFile, guideFile);
+  }
+
   fileInput.addEventListener("change", () => {
-    if (fileInput.files && fileInput.files[0]) loadFile(fileInput.files[0]);
+    loadFromFiles(fileInput.files);
     fileInput.value = "";
   });
 
@@ -226,7 +396,7 @@
   });
   dropZone.addEventListener("drop", (e) => {
     const dt = e.dataTransfer;
-    if (dt && dt.files && dt.files[0]) loadFile(dt.files[0]);
+    if (dt && dt.files && dt.files.length) loadFromFiles(dt.files);
   });
 
   // ---------- Transport ----------
@@ -244,10 +414,16 @@
   video.addEventListener("play", () => {
     playBtn.textContent = "❚❚";
     playBtn.setAttribute("aria-label", "Pause");
+    if (guideReady) {
+      syncGuide(false);
+      guide.playbackRate = video.playbackRate;
+      guide.play().catch(() => { /* noop */ });
+    }
   });
   video.addEventListener("pause", () => {
     playBtn.textContent = "▶";
     playBtn.setAttribute("aria-label", "Play");
+    if (guideReady && !guide.paused) guide.pause();
   });
 
   video.addEventListener("loadedmetadata", () => {
@@ -261,6 +437,12 @@
     if (isFinite(video.duration) && video.duration > 0) {
       seek.value = Math.round((video.currentTime / video.duration) * 1000);
     }
+    syncGuide(false);
+  });
+
+  video.addEventListener("seeked", () => syncGuide(true));
+  video.addEventListener("ratechange", () => {
+    if (guideReady) guide.playbackRate = video.playbackRate;
   });
 
   seek.addEventListener("input", () => {
@@ -274,6 +456,7 @@
       video.currentTime = (Number(seek.value) / 1000) * video.duration;
     }
     seeking = false;
+    syncGuide(true);
   });
 
   video.addEventListener("ended", () => {
@@ -471,7 +654,15 @@
         aiStatus.textContent = "✅ Selesai dalam " + (job.elapsed ?? "?") + " detik. Memuat hasil…";
         aiDownload.href = apiBase + "/api/download/" + jobId;
         aiDownload.hidden = false;
-        await playAiResult(apiBase + job.resultUrl, jobId);
+        if (aiVocalDownload) {
+          if (job.vocalsUrl) {
+            aiVocalDownload.href = apiBase + "/api/download/" + jobId + "/vocals";
+            aiVocalDownload.hidden = false;
+          } else {
+            aiVocalDownload.hidden = true;
+          }
+        }
+        await playAiResult(apiBase + job.resultUrl, jobId, job.vocalsUrl ? apiBase + job.vocalsUrl : null);
         break;
       }
 
@@ -487,8 +678,9 @@
     refreshAiButton();
   }
 
-  async function playAiResult(url, jobId) {
+  async function playAiResult(url, jobId, vocalsUrl) {
     if (objectUrl) { URL.revokeObjectURL(objectUrl); objectUrl = null; }
+    clearGuide();
     video.src = url;
     video.load();
     video.classList.remove("is-video");
@@ -509,6 +701,16 @@
 
     try { await video.play(); } catch (_) { /* noop */ }
     aiStatus.textContent = "✅ Memutar hasil AI (tanpa vokal). Kontrol Nada Dasar tetap bisa dipakai.";
+
+    // Muat juga stem vokal sebagai "vokal panduan" — tinggal naikkan slidernya
+    // bila butuh sedikit bantuan vokal saat menyanyi.
+    if (vocalsUrl) {
+      await loadGuideUrl(vocalsUrl, "Vokal (hasil AI)");
+      try { await guide.play(); } catch (_) { /* noop */ }
+      aiStatus.textContent =
+        "✅ Memutar hasil AI (tanpa vokal). File vokal ikut dimuat — pakai slider " +
+        "<em>Volume Vokal</em> untuk bantuan suara bila perlu.";
+    }
   }
 
   // ---------- Visualizer ----------
