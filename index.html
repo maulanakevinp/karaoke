@@ -148,6 +148,12 @@
           Pisahkan vokal dengan AI (Demucs) untuk karaoke sejati — vokal benar-benar hilang.
           Diproses di server, sekali per lagu, lalu <strong>tersimpan di Daftar Lagu</strong>.
         </p>
+        <div class="yt-row">
+          <input type="url" id="youtubeUrl" class="yt-input" placeholder="Tempel link YouTube di sini…"
+                 autocomplete="off" spellcheck="false" aria-label="Link YouTube" />
+          <button id="youtubeBtn" class="btn btn-primary" type="button" disabled>🎬 Proses dari YouTube</button>
+        </div>
+        <p class="hint">Lagu YouTube diunduh, dipisahkan vokalnya dengan AI, lalu otomatis masuk ke Daftar Lagu.</p>
         <div class="btn-row">
           <button id="aiBtn" class="btn btn-primary" type="button" disabled>🎼 Proses Karaoke (AI)</button>
           <a id="aiDownload" class="btn" href="#" download hidden>⬇️ Unduh Hasil</a>

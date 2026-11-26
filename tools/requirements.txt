@@ -14,3 +14,11 @@
 flask>=3.0,<4.0
 demucs==4.0.1
 soundfile>=0.12
+
+# Fitur "Proses dari YouTube": mengunduh audio dari link YouTube.
+# Catatan: yt-dlp memerlukan program ffmpeg di sistem untuk mengubah audio
+# YouTube (m4a/webm) menjadi WAV. Pasang ffmpeg lewat paket sistem, mis.:
+#   Windows:  winget install Gyan.FFmpeg   (atau unduh dari ffmpeg.org)
+#   Linux:    sudo apt install ffmpeg
+# Tanpa ffmpeg, fitur YouTube tidak aktif, tetapi sisa aplikasi tetap jalan.
+yt-dlp>=2024.1.1

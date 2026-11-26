@@ -30,6 +30,13 @@ from pathlib import Path
 
 from flask import Flask, abort, jsonify, request, send_file, send_from_directory
 
+# Cek apakah yt-dlp tersedia (digunakan sebagai pengganti ytdl-core)
+try:
+    import yt_dlp
+    YTDL_AVAILABLE = True
+except ImportError:
+    YTDL_AVAILABLE = False
+
 # --------------------------------------------------------------------------- #
 # Konfigurasi
 # --------------------------------------------------------------------------- #
@@ -41,6 +48,11 @@ LIBRARY_DIR = ROOT / "server" / "library"             # lagu hasil AI yang tersi
 LIBRARY_INDEX = LIBRARY_DIR / "index.json"
 MODEL = os.environ.get("DEMUCS_MODEL", "htdemucs")
 MAX_UPLOAD_MB = int(os.environ.get("MAX_UPLOAD_MB", "250"))
+
+YOUTUBE_URL_RE = re.compile(
+    r"^https?://(?:www\.|m\.|music\.)?(?:youtube\.com/(?:watch\?|shorts/|embed/|live/)|youtu\.be/)\S+",
+    re.IGNORECASE,
+)
 
 ALLOWED_EXT = {
     ".mp3", ".m4a", ".aac", ".wav", ".ogg", ".flac", ".opus", ".wma",
@@ -87,6 +99,11 @@ def demucs_available() -> bool:
         except Exception:
             _DEMUCS_CACHE = False
         return _DEMUCS_CACHE
+
+
+def ffmpeg_available() -> bool:
+    """ffmpeg dibutuhkan untuk mengubah audio YouTube (m4a/webm) menjadi WAV."""
+    return shutil.which("ffmpeg") is not None
 
 
 def update_job(job_id: str, **fields) -> None:
@@ -379,8 +396,157 @@ def run_separation(job_id: str, input_path: Path, original_name: str) -> None:
 
 
 # --------------------------------------------------------------------------- #
+# Pekerjaan YouTube (unduh audio lalu pisahkan vokalnya seperti biasa)
+# --------------------------------------------------------------------------- #
+
+
+def download_youtube_audio(url: str, dest_stem: str, on_progress=None) -> tuple[Path, str]:
+    """Unduh audio dari sebuah link YouTube dan ubah ke WAV (memakai ffmpeg)."""
+    def _hook(status: dict) -> None:
+        if on_progress and status.get("status") == "downloading":
+            total = status.get("total_bytes") or status.get("total_bytes_estimate") or 0
+            got = status.get("downloaded_bytes") or 0
+            if total:
+                on_progress(int(got * 100 / total))
+
+    opts = {
+        "quiet": True,
+        "no_warnings": True,
+        "noplaylist": True,
+        "format": "bestaudio/best",
+        "outtmpl": str(UPLOAD_DIR / dest_stem) + ".%(ext)s",
+        "progress_hooks": [_hook],
+        "postprocessors": [
+            {"key": "FFmpegExtractAudio", "preferredcodec": "wav"},
+        ],
+    }
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        info = ydl.extract_info(url, download=True)
+
+    title = (info or {}).get("title") or dest_stem
+    wav = UPLOAD_DIR / f"{dest_stem}.wav"
+    if not wav.exists():
+        candidates = [p for p in UPLOAD_DIR.glob(f"{dest_stem}.*") if p.is_file()]
+        if not candidates:
+            raise RuntimeError("Hasil unduhan tidak ditemukan.")
+        wav = max(candidates, key=os.path.getmtime)
+    return wav, title
+
+
+def run_youtube_job(job_id: str, url: str) -> None:
+    """Unduh audio dari YouTube, lalu lanjutkan ke pipeline pemisahan Demucs."""
+    started = time.time()
+    update_job(job_id, status="processing", progress=0,
+               message="Mengunduh audio dari YouTube…")
+
+    def on_download(pct: int) -> None:
+        update_job(job_id, progress=pct,
+                   message=f"Mengunduh dari YouTube… {pct}%",
+                   elapsed=round(time.time() - started, 1))
+
+    try:
+        wav, title = download_youtube_audio(url, job_id, on_download)
+    except Exception as exc:  # noqa: BLE001
+        update_job(job_id, status="error",
+                   message=f"Gagal mengunduh dari YouTube: {exc}",
+                   elapsed=round(time.time() - started, 1))
+        return
+
+    safe_title = re.sub(r'[\\/:*?"<>|]+', "_", title).strip() or job_id
+    update_job(job_id, filename=f"{safe_title}.wav",
+               message="Unduhan selesai. Memisahkan vokal…")
+    # Lanjutkan dengan pipeline pemisahan yang sama seperti unggahan biasa,
+    # sehingga hasilnya otomatis masuk ke Library dengan judul video.
+    run_separation(job_id, wav, f"{safe_title}.wav")
+
+
+# --------------------------------------------------------------------------- #
 # API
 # --------------------------------------------------------------------------- #
+
+
+@app.post("/api/youtube")
+def api_youtube():
+    """Unduh audio dari sebuah link YouTube, lalu pisahkan vokalnya (Mode AI)."""
+    if not YTDL_AVAILABLE:
+        return jsonify({
+            "error": "yt-dlp belum terpasang. Jalankan tools\\setup.bat (Windows) "
+                     "atau bash tools/setup.sh (Linux)."
+        }), 503
+    if not demucs_available():
+        return jsonify({
+            "error": "Demucs belum terpasang di server. Jalankan tools\\setup.bat "
+                     "(Windows) atau bash tools/setup.sh (Linux)."
+        }), 503
+    if not ffmpeg_available():
+        return jsonify({
+            "error": "ffmpeg belum terpasang (dibutuhkan untuk mengubah audio "
+                     "YouTube). Pasang ffmpeg lalu coba lagi."
+        }), 503
+
+    data = request.get_json(silent=True) or {}
+    url = str(data.get("url", "")).strip()
+    if not url:
+        return jsonify({"error": "Link YouTube masih kosong."}), 400
+    if not YOUTUBE_URL_RE.match(url):
+        return jsonify({"error": "Link YouTube tidak valid."}), 400
+
+    job_id = uuid.uuid4().hex
+    with JOBS_LOCK:
+        JOBS[job_id] = {
+            "id": job_id,
+            "filename": "YouTube",
+            "status": "queued",
+            "progress": 0,
+            "message": "Menunggu diproses…",
+            "started": time.time(),
+        }
+
+    threading.Thread(target=run_youtube_job, args=(job_id, url), daemon=True).start()
+    return jsonify({"jobId": job_id}), 202
+
+
+@app.post("/api/upload")
+def api_upload():
+    """Upload file audio/video dari frontend untuk diproses dengan AI."""
+    if "file" not in request.files:
+        return jsonify({"error": "Tidak ada file yang diupload."}), 400
+    
+    filename = request.form.get("filename", request.files["file"].filename)
+    if not filename:
+        return jsonify({"error": "Nama file diperlukan."}), 400
+    
+    # Simpan file sementara di folder uploads
+    ext = Path(filename).suffix.lower()
+    if ext not in ALLOWED_EXT:
+        return jsonify({"error": f"Ekstensi {ext} tidak didukung."}), 415
+    
+    job_id = uuid.uuid4().hex
+    safe_name = f"{job_id}{ext}"
+    input_path = UPLOAD_DIR / safe_name
+    
+    # Simpan file yang dikirim
+    f = request.files["file"]
+    f.save(input_path)
+    
+    # Tambahkan ke queue pekerjaan
+    with JOBS_LOCK:
+        JOBS[job_id] = {
+            "id": job_id,
+            "filename": filename,
+            "status": "queued",
+            "progress": 0,
+            "message": "Menunggu diproses…",
+            "started": time.time(),
+        }
+    
+    threading.Thread(
+        target=run_separation,
+        args=(job_id, input_path, filename),
+        daemon=True,
+    ).start()
+    
+    return jsonify({"jobId": job_id}), 202
 
 
 @app.get("/api/status")
@@ -390,6 +556,7 @@ def api_status():
         "ok": ok,
         "model": MODEL,
         "maxUploadMB": MAX_UPLOAD_MB,
+        "youtube": YTDL_AVAILABLE and ffmpeg_available(),
         "message": (
             "Server AI siap." if ok else
             "Demucs belum terpasang. Jalankan: tools\\setup.bat (Windows) atau bash tools/setup.sh (Linux)."
@@ -444,7 +611,6 @@ def api_job(job_id: str):
     job = get_job(job_id)
     if not job:
         return jsonify({"error": "Pekerjaan tidak ditemukan."}), 404
-
     resp = {
         "id": job["id"],
         "status": job["status"],
@@ -464,6 +630,27 @@ def api_job(job_id: str):
     return jsonify(resp)
 
 
+@app.get("/api/stream/<media_id>")
+def api_stream(media_id: str):
+    """Alirkan file audio (karaoke atau vokal) — dari job aktif atau Library.
+    
+    Endpoint ini digunakan untuk memuat lagu dari server (bukan hanya file lokal).
+    """
+    kara, voc, label = resolve_media(media_id)
+    
+    # Coba stream karaoke (tanpa vokal)
+    if kara and kara.exists():
+        return send_file(kara, mimetype="audio/wav", as_attachment=False,
+                         download_name="karaoke-" + label + ".wav")
+    
+    # Fallback: stream vokal (untuk vokal panduan)
+    if voc and voc.exists():
+        return send_file(voc, mimetype="audio/wav", as_attachment=False,
+                         download_name="vocals-" + label + ".wav")
+    
+    abort(404)
+
+
 @app.get("/api/result/<media_id>")
 def api_result(media_id: str):
     """Alirkan file karaoke (tanpa vokal) — dari job aktif atau Library."""
@@ -472,6 +659,16 @@ def api_result(media_id: str):
         abort(404)
     return send_file(kara, mimetype="audio/wav", as_attachment=False,
                      download_name="karaoke-" + label + ".wav")
+
+
+@app.get("/api/stream/<media_id>/vocals")
+def api_stream_vocals(media_id: str):
+    """Alirkan file vokal saja (untuk "vokal panduan" di browser)."""
+    _kara, voc, label = resolve_media(media_id)
+    if not voc or not voc.exists():
+        abort(404)
+    return send_file(voc, mimetype="audio/wav", as_attachment=False,
+                     download_name="vocals-" + label + ".wav")
 
 
 @app.get("/api/result/<media_id>/vocals")

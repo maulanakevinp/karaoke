@@ -94,6 +94,18 @@ fi
 echo "⬇️  Memasang Flask + Demucs ..."
 python -m pip install -r "$ROOT/tools/requirements.txt"
 
+# --------------------------------------------------------------------------- #
+# Cek ffmpeg (dibutuhkan untuk fitur "Proses dari YouTube")
+# --------------------------------------------------------------------------- #
+if command -v ffmpeg >/dev/null 2>&1; then
+  echo "🎬 Fitur YouTube siap (ffmpeg terdeteksi)."
+else
+  echo "⚠️  ffmpeg tidak ditemukan - fitur \"Proses dari YouTube\" tidak akan aktif."
+  echo "    Pasang ffmpeg bila ingin mengunduh lagu langsung dari YouTube, mis.:"
+  echo "       sudo apt install ffmpeg     (Debian/Ubuntu)"
+  echo "       sudo dnf install ffmpeg     (Fedora)"
+fi
+
 echo "🧠 Mengunduh model AI 'htdemucs' (sekali saja) ..."
 python - <<'PY'
 from demucs.pretrained import get_model

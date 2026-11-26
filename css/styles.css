@@ -115,6 +115,25 @@ main {
 
 .btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 
+.yt-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.yt-input {
+  flex: 1 1 220px;
+  min-width: 0;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.04);
+  color: inherit;
+  font: inherit;
+  font-size: 0.9rem;
+}
+.yt-input:focus {
+  outline: 2px solid var(--accent-3);
+  outline-offset: 1px;
+  border-color: var(--accent-3);
+}
+.yt-input::placeholder { color: #7b89a3; }
+
 /* Stage */
 .stage {
   position: relative;

@@ -14,6 +14,8 @@
   const dropZone = $("dropZone");
   const fileInput = $("fileInput");
   const loadBtn = $("loadBtn");
+  const youtubeBtn = $("youtubeBtn");
+  const youtubeUrl = $("youtubeUrl");
   const playBtn = $("playBtn");
   const seek = $("seek");
   const curTime = $("curTime");
@@ -68,6 +70,7 @@
   let pendingGuideFile = null;  // file vokal yang menunggu lagu utama selesai dimuat
   let libraryItems = [];
   let activeLibraryId = null;
+  let youtubeReady = false;   // server bisa memproses link YouTube (yt-dlp + ffmpeg)
 
   placeholder.classList.add("no-media");
 
@@ -745,6 +748,7 @@
     } else {
       aiBtn.title = "Pisahkan vokal lagu ini dengan AI (Demucs).";
     }
+    refreshYoutubeButton();
     if (!aiReady) return;
     if (aiSticky) return;   // jangan timpa pesan proses/error yang sedang tampil
     if (!currentFile) {
@@ -768,6 +772,7 @@
     }
     apiBase = found.base;
     aiReady = !!found.info.ok;
+    youtubeReady = !!found.info.youtube;
     aiSticky = false;
     refreshLibrary();
     if (!aiReady) {
@@ -957,6 +962,70 @@
     }
   }
   draw();
+
+  // ---------- Mode AI: proses dari link YouTube ----------
+
+  function refreshYoutubeButton() {
+    // apiBase "" berarti satu origin dengan server AI -> jangan pakai cek falsy.
+    const can = aiReady && youtubeReady && !aiBusy;
+    youtubeBtn.disabled = !can;
+    if (!aiReady) {
+      youtubeBtn.title = "Server AI belum aktif.";
+    } else if (!youtubeReady) {
+      youtubeBtn.title = "Fitur YouTube belum siap (butuh yt-dlp + ffmpeg di server).";
+    } else if (aiBusy) {
+      youtubeBtn.title = "Sedang memproses…";
+    } else {
+      youtubeBtn.title = "Unduh lagu dari YouTube lalu pisahkan vokalnya.";
+    }
+  }
+
+  async function startYoutubeJob() {
+    if (apiBase === null || aiBusy) return;
+    const url = youtubeUrl.value.trim();
+    if (!url) {
+      alert("Tempel link YouTube terlebih dahulu.");
+      youtubeUrl.focus();
+      return;
+    }
+    if (!aiReady) { alert("Server AI belum aktif. Nyalakan server lalu coba lagi."); return; }
+    if (!youtubeReady) { alert("Fitur YouTube belum siap. Pastikan yt-dlp dan ffmpeg terpasang di server."); return; }
+
+    aiBusy = true;
+    aiSticky = true;
+    refreshAiButton();
+    activeLibraryId = null;
+    libraryList.querySelectorAll(".lib-item").forEach((el) => el.classList.remove("is-active"));
+    aiProgressWrap.hidden = false;
+    aiBar.style.width = "0%";
+    aiBar.classList.add("is-indeterminate");
+    aiStatus.textContent = "Mengirim link ke server…";
+    aiDownload.hidden = true;
+
+    try {
+      const res = await fetch(apiBase + "/api/youtube", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || ("Gagal memproses (" + res.status + ")"));
+      await pollAiJob(data.jobId);
+    } catch (err) {
+      aiStatus.textContent = "⚠️ " + err.message;
+      aiBar.classList.remove("is-indeterminate");
+      aiBusy = false;
+      refreshAiButton();
+    }
+  }
+
+  youtubeBtn.addEventListener("click", startYoutubeJob);
+  youtubeUrl.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      startYoutubeJob();
+    }
+  });
 
   // ---------- Shortcut keyboard ----------
 

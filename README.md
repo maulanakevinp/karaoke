@@ -10,6 +10,9 @@ Aplikasi karaoke berbasis web untuk memutar lagu **MP3 / MP4** sambil:
   untuk saat kamu butuh sedikit bantuan suara saat menyanyi.
 - 📚 **Daftar Lagu (Library)** — tiap lagu yang diproses AI **tersimpan otomatis**,
   jadi bisa diputar ulang kapan saja tanpa upload & tanpa menunggu proses lagi.
+- 🔗 **Proses dari YouTube** — tempel link YouTube, klik **Proses dari YouTube**,
+  lalu lagunya otomatis diunduh, dipisahkan vokalnya dengan AI, dan langsung
+  tersimpan di **Daftar Lagu** (siap diputar tanpa proses ulang).
 
 Aplikasi punya **dua mode**:
 
@@ -21,6 +24,10 @@ Aplikasi punya **dua mode**:
 | Internet | tidak perlu | tidak perlu (server lokal) |
 
 > Mode cepat 100% di browser. Mode AI memproses lagu di **server lokal milikmu sendiri**.
+
+> 🔗 **Fitur YouTube** (bagian dari Mode AI) perlu server menyala **dan koneksi
+> internet** (untuk mengunduh lagunya dari YouTube). Setelah terunduh, seluruh
+> pemisahan tetap diproses di server lokal milikmu.
 
 ---
 
@@ -90,6 +97,9 @@ Bisa dipaksa dengan `KARAOKE_TORCH=cpu bash tools/setup.sh` (atau `cuda`).
    lalu naikkan **Volume Vokal** seperlunya (0% = vokal senyap).
 6. Lagu yang pernah diproses AI ada di kartu **Daftar Lagu** — klik **▶** untuk langsung
    memutar (tanpa proses ulang).
+7. Punya link YouTube? Buka kartu **Mode AI** → tempel link di kolom **link YouTube** →
+   klik **🎬 Proses dari YouTube**. Aplikasi mengunduh, memisahkan vokal dengan AI,
+   lalu menyimpannya ke **Daftar Lagu** secara otomatis.
 
 > 💡 Cara tercepat: **pilih/tarik dua file sekaligus** (lagu karaoke + file vokal) ke area lagu.
 > Aplikasi otomatis mengenali mana yang lagu dan mana yang vokal (nama berisi `vocals`).
@@ -259,6 +269,26 @@ Di kartu **Daftar Lagu** kamu bisa:
 - Library butuh **server AI menyala**. Tanpa server, aplikasi tetap jalan untuk
   mode cepat + Vokal Panduan dari file lokal.
 
+### 🔗 Proses dari YouTube
+
+Tidak punya file lagunya? Cukup tempel link YouTube-nya:
+
+1. Buka kartu **Mode AI**.
+2. Tempel link YouTube di kolom **link YouTube** (mis. `https://youtu.be/...`).
+3. Klik **🎬 Proses dari YouTube**, lalu tunggu.
+
+Alurnya: server mengunduh audio YouTube (memakai **yt-dlp**), mengubahnya ke WAV
+(memakai **ffmpeg**), memisahkan vokal dengan AI, lalu **menyimpan hasilnya ke
+Daftar Lagu secara otomatis** — persis seperti saat kamu mengunggah file sendiri.
+Judul lagu diambil dari judul video YouTube.
+
+> Fitur ini butuh **yt-dlp** (ikut terpasang oleh `tools/setup.sh` / `tools\setup.bat`)
+> dan program **ffmpeg** di sistem. Bila ffmpeg belum ada, tombol YouTube tidak
+> aktif, tetapi sisa aplikasi tetap berjalan normal. Cara memasang ffmpeg:
+>
+> - Windows: `winget install Gyan.FFmpeg` (atau unduh dari [ffmpeg.org](https://ffmpeg.org/download.html))
+> - Linux: `sudo apt install ffmpeg`
+
 ### Alternatif: Google Colab (GPU gratis, lebih cepat)
 
 Buka `colab/Karaoke_Demucs.ipynb` di [colab.research.google.com](https://colab.research.google.com),
@@ -283,6 +313,12 @@ Atau: pilih file `karaoke-*` dulu, lalu tekan **🎙️ Pilih file Vokal** dan p
 - **GPU**: opsional — hanya NVIDIA/CUDA yang mempercepat secara signifikan
 - **Disk**: ± 2 GB untuk paket + model
 - **Python**: 3.10–3.12 (disarankan); 3.13 biasanya jalan
+
+Untuk fitur **Proses dari YouTube** saja, tambahan:
+
+- **yt-dlp** — ikut terpasang otomatis lewat `tools/setup.sh` / `tools\setup.bat`.
+- **ffmpeg** — program sistem, dipakai mengubah audio YouTube ke WAV.
+   Tanpa ini tombol YouTube tidak aktif.
 
 > **I/O audio tanpa FFmpeg.** `torchaudio` versi baru memakai *torchcodec* yang
 > membutuhkan pustaka FFmpeg — sering tidak ada di Windows. Karena itu aplikasi ini
@@ -344,12 +380,28 @@ libsndfile tidak mendukung MP4/M4A. Ekstrak audionya dulu dengan ffmpeg
 ffmpeg -i lagu.mp4 -vn -ac 2 -ar 44100 lagu.wav
 ```
 
+**Tombol “🎬 Proses dari YouTube” abu-abu / tidak aktif**
+Fitur ini butuh **yt-dlp** dan **ffmpeg** di server. Pastikan keduanya terpasang:
+```bash
+source .venv/bin/activate
+pip install yt-dlp             # Windows: .venv\Scripts\pip install yt-dlp
+ffmpeg -version               # harus tampil versi; bila tidak ada, pasang ffmpeg
+```
+Setelah terpasang, muat ulang halaman. Status di kartu Mode AI akan berubah jadi
+aktif. Cek juga `http://localhost:5000/api/status` — nilai `youtube` harus `true`.
+
+**`Gagal mengunduh dari YouTube: ...`**
+Biasanya karena link tidak valid, video privat/berbayar, atau `yt-dlp` sudah usang.
+Perbarui dengan `pip install -U yt-dlp`. Untuk video yang butuh login, fitur ini
+tidak didukung (tanpa cookie).
+
 ---
 
 ## 💡 Roadmap / Ide Selanjutnya
 
 - [x] Pemisahan vokal dengan AI (Demucs) untuk hasil lebih bersih.
 - [x] Daftar lagu (Library) tersimpan otomatis + vokal panduan (bantuan suara).
+- [x] Proses lagu langsung dari link YouTube (unduh → pisah → simpan ke Daftar Lagu).
 - [ ] Input mikrofon + monitoring (duet dengan lagu).
 - [ ] Tampilan lirik (.lrc) dengan sinkronisasi.
 - [ ] Perekam hasil nyanyi.
