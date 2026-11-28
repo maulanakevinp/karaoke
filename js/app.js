@@ -51,6 +51,9 @@
   const libraryList = $("libraryList");
   const libraryRefresh = $("libraryRefresh");
   const libraryStatus = $("libraryStatus");
+  const lyricsOverlay = $("lyricsOverlay");
+  const lyricsLines = $("lyricsLines");
+  const lyricsToggleBtn = $("lyricsToggleBtn");
 
   const engine = new KaraokeEngine();
 
@@ -71,6 +74,10 @@
   let libraryItems = [];
   let activeLibraryId = null;
   let youtubeReady = false;   // server bisa memproses link YouTube (yt-dlp + ffmpeg)
+  let lyricsReady = false;    // server mendukung pembuatan lirik AI (faster-whisper)
+  let lyricsData = null;      // { lines: [{ start, end, text, words }] }
+  let lyricsVisible = true;
+  let activeLineIdx = -1;
 
   placeholder.classList.add("no-media");
 
@@ -135,8 +142,9 @@
     markLibraryActive(null);
     refreshAiButton();
 
-    // Lagu utama berganti → file vokal lama tidak lagi cocok.
+    // Lagu utama berganti → file vokal & lirik lama tidak lagi cocok.
     clearGuide();
+    clearLyrics();
     if (guideFile) pendingGuideFile = guideFile;
 
     const isVideo = (file.type && file.type.startsWith("video/")) || /\.(mp4|webm|mov|m4v)$/i.test(file.name);
@@ -447,9 +455,13 @@
       seek.value = Math.round((video.currentTime / video.duration) * 1000);
     }
     syncGuide(false);
+    syncLyrics(video.currentTime);
   });
 
-  video.addEventListener("seeked", () => syncGuide(true));
+  video.addEventListener("seeked", () => {
+    syncGuide(true);
+    syncLyrics(video.currentTime);
+  });
   video.addEventListener("ratechange", () => {
     if (guideReady) guide.playbackRate = video.playbackRate;
   });
@@ -534,6 +546,147 @@
     engine.setReverb(Number(reverb.value));
   });
 
+  // ---------- Lirik Sinkron ----------
+
+  function clearLyrics() {
+    lyricsData = null;
+    activeLineIdx = -1;
+    if (lyricsLines) lyricsLines.innerHTML = "";
+    if (lyricsOverlay) {
+      lyricsOverlay.hidden = true;
+      lyricsOverlay.classList.remove("is-video-mode");
+    }
+    if (lyricsToggleBtn) lyricsToggleBtn.hidden = true;
+  }
+
+  function updateLyricsVisibility() {
+    const hasLines = !!(lyricsData && Array.isArray(lyricsData.lines) && lyricsData.lines.length);
+    if (lyricsToggleBtn) {
+      lyricsToggleBtn.hidden = !hasLines;
+      lyricsToggleBtn.classList.toggle("is-active", lyricsVisible);
+      lyricsToggleBtn.setAttribute("aria-pressed", lyricsVisible ? "true" : "false");
+    }
+    if (lyricsOverlay) {
+      lyricsOverlay.hidden = !hasLines || !lyricsVisible;
+      lyricsOverlay.classList.toggle("is-video-mode", video.classList.contains("is-video"));
+    }
+  }
+
+  function renderLyrics() {
+    if (!lyricsLines) return;
+    lyricsLines.innerHTML = "";
+    activeLineIdx = -1;
+    const lines = (lyricsData && lyricsData.lines) || [];
+    if (!lines.length) {
+      const empty = document.createElement("p");
+      empty.className = "lyrics-empty";
+      empty.textContent = "Tidak ada lirik vokal yang terdeteksi pada lagu ini.";
+      lyricsLines.appendChild(empty);
+      return;
+    }
+
+    lines.forEach((line, idx) => {
+      const el = document.createElement("div");
+      el.className = "lyric-line";
+      el.dataset.idx = String(idx);
+
+      if (Array.isArray(line.words) && line.words.length) {
+        line.words.forEach((w) => {
+          const span = document.createElement("span");
+          span.className = "lyric-word";
+          span.textContent = w.text;
+          el.appendChild(span);
+        });
+      } else {
+        el.textContent = line.text || "";
+      }
+
+      el.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (!hasMedia) return;
+        const targetTime = Number(line.start) || 0;
+        video.currentTime = targetTime;
+        syncGuide(true);
+        syncLyrics(targetTime);
+      });
+
+      lyricsLines.appendChild(el);
+    });
+  }
+
+  async function loadLyricsUrl(url) {
+    if (!url) return;
+    try {
+      const res = await fetch(url, { method: "GET" });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (!data || !Array.isArray(data.lines)) return;
+      lyricsData = data;
+      renderLyrics();
+      updateLyricsVisibility();
+      syncLyrics(video.currentTime || 0);
+    } catch (_) {
+      /* Lirik gagal dimuat; abaikan agar playback tetap berjalan normal. */
+    }
+  }
+
+  function syncLyrics(t) {
+    if (!lyricsData || !Array.isArray(lyricsData.lines) || !lyricsData.lines.length) return;
+    if (!lyricsLines) return;
+    const lines = lyricsData.lines;
+    const now = Number(t) || 0;
+
+    // Cari baris yang sedang aktif berdasarkan waktu lagu.
+    let currentIdx = -1;
+    let lastStartedIdx = -1;
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (now >= line.start) {
+        lastStartedIdx = i;
+        if (now <= line.end + 0.35) {
+          currentIdx = i;
+        }
+      } else {
+        break;
+      }
+    }
+
+    const lineEls = lyricsLines.children;
+    for (let i = 0; i < lines.length; i++) {
+      const el = lineEls[i];
+      if (!el) continue;
+      const isActive = i === currentIdx;
+      const isPast = currentIdx >= 0 ? i < currentIdx : i <= lastStartedIdx;
+      el.classList.toggle("is-active", isActive);
+      el.classList.toggle("is-past", !isActive && isPast);
+
+      if (isActive && Array.isArray(lines[i].words) && lines[i].words.length) {
+        const wordEls = el.children;
+        const words = lines[i].words;
+        for (let w = 0; w < words.length; w++) {
+          if (wordEls[w]) {
+            wordEls[w].classList.toggle("is-sung", now >= words[w].start);
+          }
+        }
+      }
+    }
+
+    const focusIdx = currentIdx >= 0 ? currentIdx : Math.min(lines.length - 1, lastStartedIdx + 1);
+    if (focusIdx !== activeLineIdx && focusIdx >= 0 && lineEls[focusIdx]) {
+      activeLineIdx = focusIdx;
+      const targetEl = lineEls[focusIdx];
+      const top = targetEl.offsetTop - lyricsLines.clientHeight / 2 + targetEl.clientHeight / 2;
+      lyricsLines.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+    }
+  }
+
+  if (lyricsToggleBtn) {
+    lyricsToggleBtn.addEventListener("click", () => {
+      lyricsVisible = !lyricsVisible;
+      updateLyricsVisibility();
+    });
+  }
+
   // ---------- Daftar Lagu (Library) ----------
 
   function fmtDate(sec) {
@@ -583,10 +736,23 @@
       const bits = [];
       if (entry.created) bits.push(fmtDate(entry.created));
       if (entry.hasVocals) bits.push("vokal tersedia");
+      if (entry.hasLyrics) bits.push("lirik tersedia");
       bits.push("siap diputar");
       sub.textContent = bits.join(" · ");
       meta.appendChild(title);
       meta.appendChild(sub);
+
+      row.appendChild(play);
+      row.appendChild(meta);
+      if (lyricsReady) {
+        const lyrBtn = document.createElement("button");
+        lyrBtn.className = "lib-del";
+        lyrBtn.type = "button";
+        lyrBtn.textContent = "📝";
+        lyrBtn.title = entry.hasLyrics ? "Perbarui lirik (LRCLIB / AI)" : "Buat lirik (LRCLIB / AI)";
+        lyrBtn.addEventListener("click", () => generateLibraryLyrics(entry));
+        row.appendChild(lyrBtn);
+      }
 
       const del = document.createElement("button");
       del.className = "lib-del";
@@ -602,8 +768,6 @@
       ren.title = "Ubah judul";
       ren.addEventListener("click", () => renameLibrarySong(entry));
 
-      row.appendChild(play);
-      row.appendChild(meta);
       row.appendChild(ren);
       row.appendChild(del);
       libraryList.appendChild(row);
@@ -658,6 +822,7 @@
       if (activeLibraryId === entry.id) {
         activeLibraryId = null;
         clearGuide();
+        clearLyrics();
         video.removeAttribute("src");
         try { video.load(); } catch (_) { /* noop */ }
         hasMedia = false;
@@ -688,6 +853,7 @@
     refreshAiButton();
 
     clearGuide();
+    clearLyrics();
     video.src = apiBase + entry.karaokeUrl;
     video.load();
     video.classList.remove("is-video");
@@ -713,6 +879,32 @@
     if (entry.hasVocals && entry.vocalsUrl) {
       await loadGuideUrl(apiBase + entry.vocalsUrl, "Vokal — " + (entry.title || ""));
       if (!video.paused) { try { await guide.play(); } catch (_) { /* noop */ } }
+    }
+    if (entry.hasLyrics && entry.lyricsUrl) {
+      await loadLyricsUrl(apiBase + entry.lyricsUrl);
+    }
+  }
+
+  async function generateLibraryLyrics(entry) {
+    if (apiBase === null || aiBusy) return;
+    aiBusy = true;
+    aiSticky = true;
+    refreshAiButton();
+    aiProgressWrap.hidden = false;
+    aiBar.style.width = "0%";
+    aiBar.classList.add("is-indeterminate");
+    aiStatus.textContent = "Membuat lirik untuk “" + (entry.title || entry.id) + "”…";
+
+    try {
+      const res = await fetch(apiBase + "/api/library/" + entry.id + "/lyrics", { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || ("Gagal (" + res.status + ")"));
+      await pollAiJob(data.jobId);
+    } catch (err) {
+      aiStatus.textContent = "⚠️ " + err.message;
+      aiBar.classList.remove("is-indeterminate");
+      aiBusy = false;
+      refreshAiButton();
     }
   }
 
@@ -773,6 +965,7 @@
     apiBase = found.base;
     aiReady = !!found.info.ok;
     youtubeReady = !!found.info.youtube;
+    lyricsReady = !!found.info.lyrics;
     aiSticky = false;
     refreshLibrary();
     if (!aiReady) {
@@ -860,7 +1053,12 @@
             aiVocalDownload.hidden = true;
           }
         }
-        await playAiResult(apiBase + job.resultUrl, jobId, job.vocalsUrl ? apiBase + job.vocalsUrl : null);
+        await playAiResult(
+          apiBase + job.resultUrl,
+          jobId,
+          job.vocalsUrl ? apiBase + job.vocalsUrl : null,
+          job.lyricsUrl ? apiBase + job.lyricsUrl : null
+        );
         await refreshLibrary();
         markLibraryActive(job.libraryId || jobId);
         break;
@@ -878,9 +1076,10 @@
     refreshAiButton();
   }
 
-  async function playAiResult(url, jobId, vocalsUrl) {
+  async function playAiResult(url, jobId, vocalsUrl, lyricsUrl) {
     if (objectUrl) { URL.revokeObjectURL(objectUrl); objectUrl = null; }
     clearGuide();
+    clearLyrics();
     video.src = url;
     video.load();
     video.classList.remove("is-video");
@@ -911,6 +1110,9 @@
         "✅ Memutar hasil AI (tanpa vokal). File vokal ikut dimuat — pakai slider " +
         "<em>Volume Vokal</em> untuk bantuan suara bila perlu.";
     }
+    if (lyricsUrl) {
+      await loadLyricsUrl(lyricsUrl);
+    }
   }
 
   // ---------- Visualizer ----------
@@ -930,6 +1132,9 @@
 
   function draw() {
     requestAnimationFrame(draw);
+    if (!video.paused && lyricsData) {
+      syncLyrics(video.currentTime);
+    }
     const A = engine.analyser;
     if (!A || !placeholder.classList.contains("is-audio")) return;
 

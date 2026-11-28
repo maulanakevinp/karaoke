@@ -42,6 +42,11 @@ except ImportError:
 # --------------------------------------------------------------------------- #
 
 ROOT = Path(__file__).resolve().parent.parent          # folder /karaoke
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from tools.lyrics_generator import generate_lyrics, lyrics_available  # noqa: E402
+
 UPLOAD_DIR = ROOT / "server" / "uploads"
 OUTPUT_DIR = ROOT / "server" / "separated"
 LIBRARY_DIR = ROOT / "server" / "library"             # lagu hasil AI yang tersimpan
@@ -165,6 +170,25 @@ def library_paths(entry: dict) -> tuple[Path | None, Path | None]:
     return kara, voc
 
 
+def library_lyrics_path(entry: dict) -> Path | None:
+    base = LIBRARY_DIR / entry["id"]
+    if entry.get("lyrics"):
+        p = base / entry["lyrics"]
+        return p if p.exists() else None
+    candidate = base / "lyrics.json"
+    return candidate if candidate.exists() else None
+
+
+def set_library_lyrics(entry_id: str, lyrics_filename: str) -> None:
+    with LIBRARY_LOCK:
+        items = _read_library()
+        for it in items:
+            if it.get("id") == entry_id:
+                it["lyrics"] = lyrics_filename
+                _write_library(items)
+                break
+
+
 def add_to_library(
     entry_id: str,
     title: str,
@@ -259,6 +283,19 @@ def resolve_media(media_id: str) -> tuple[Path | None, Path | None, str]:
     return None, None, media_id
 
 
+def resolve_lyrics(media_id: str) -> Path | None:
+    """Cari file lirik JSON dari job aktif ATAU dari Library."""
+    job = get_job(media_id)
+    if job and job.get("status") == "done" and job.get("lyrics_path"):
+        p = Path(job["lyrics_path"])
+        if p.exists():
+            return p
+    entry = library_entry(media_id)
+    if entry:
+        return library_lyrics_path(entry)
+    return None
+
+
 # --------------------------------------------------------------------------- #
 # Pekerjaan pemisahan (berjalan di thread agar UI tidak memblokir)
 # --------------------------------------------------------------------------- #
@@ -305,6 +342,7 @@ def run_separation(job_id: str, input_path: Path, original_name: str) -> None:
             cwd=str(ROOT),
         )
 
+        has_lyrics_ai = lyrics_available()
         last_progress = 0
         if proc.stdout is not None:
             for line in proc.stdout:
@@ -313,13 +351,14 @@ def run_separation(job_id: str, input_path: Path, original_name: str) -> None:
                     tail_lines.append(clean)
                 m = PROGRESS_RE.search(line)
                 if m:
-                    pct = min(99, int(m.group(1)))
+                    raw_pct = min(99, int(m.group(1)))
+                    pct = int(raw_pct * 0.85) if has_lyrics_ai else raw_pct
                     if pct > last_progress:
                         last_progress = pct
                         update_job(
                             job_id,
                             progress=pct,
-                            message=f"Memisahkan vokal… {pct}%",
+                            message=f"Memisahkan vokal… {raw_pct}%",
                             elapsed=round(time.time() - started, 1),
                         )
 
@@ -369,13 +408,49 @@ def run_separation(job_id: str, input_path: Path, original_name: str) -> None:
         # Bersihkan folder keluaran Demucs yang kini sudah kosong.
         _prune_empty_dirs(result.parent, OUTPUT_DIR)
 
+        lyrics_path: Path | None = None
+        done_message = "Selesai! Tersimpan di Library."
+        if has_lyrics_ai:
+            source_for_lyrics = vocals_path if (vocals_path and vocals_path.exists()) else karaoke_path
+            if source_for_lyrics and source_for_lyrics.exists():
+                lyrics_dest = LIBRARY_DIR / entry["id"] / "lyrics.json"
+                update_job(
+                    job_id,
+                    progress=86,
+                    message="Membuat lirik lagu dengan AI…",
+                    elapsed=round(time.time() - started, 1),
+                )
+                try:
+                    def _on_lyrics_progress(lpct: int) -> None:
+                        update_job(
+                            job_id,
+                            progress=min(99, 86 + int(lpct * 0.13)),
+                            message=f"Membuat lirik lagu dengan AI… {lpct}%",
+                            elapsed=round(time.time() - started, 1),
+                        )
+
+                    lyr_data = generate_lyrics(
+                        source_for_lyrics,
+                        output_json_path=lyrics_dest,
+                        on_progress=_on_lyrics_progress,
+                        title=stem,
+                    )
+                    set_library_lyrics(entry["id"], "lyrics.json")
+                    lyrics_path = lyrics_dest
+                    src_label = "LRCLIB" if lyr_data.get("source") == "lrclib" else "AI Whisper"
+                    done_message = f"Selesai! Vokal & lirik ({src_label}) tersimpan di Library."
+                except Exception as lyr_exc:  # noqa: BLE001
+                    tail_lines.append(f"[lyrics] {lyr_exc}")
+                    done_message = f"Selesai! (Lirik gagal dibuat: {lyr_exc})"
+
         update_job(
             job_id,
             status="done",
             progress=100,
-            message="Selesai! Tersimpan di Library.",
+            message=done_message,
             result_path=str(karaoke_path),
             vocals_path=str(vocals_path) if vocals_path else None,
+            lyrics_path=str(lyrics_path) if lyrics_path else None,
             library_id=entry["id"],
             elapsed=round(time.time() - started, 1),
         )
@@ -557,6 +632,7 @@ def api_status():
         "model": MODEL,
         "maxUploadMB": MAX_UPLOAD_MB,
         "youtube": YTDL_AVAILABLE and ffmpeg_available(),
+        "lyrics": lyrics_available(),
         "message": (
             "Server AI siap." if ok else
             "Demucs belum terpasang. Jalankan: tools\\setup.bat (Windows) atau bash tools/setup.sh (Linux)."
@@ -622,6 +698,8 @@ def api_job(job_id: str):
         resp["resultUrl"] = f"/api/result/{job_id}"
         if job.get("vocals_path"):
             resp["vocalsUrl"] = f"/api/result/{job_id}/vocals"
+        if job.get("lyrics_path"):
+            resp["lyricsUrl"] = f"/api/result/{job_id}/lyrics"
         if job.get("library_id"):
             resp["libraryId"] = job["library_id"]
     if job["status"] == "error" and job.get("log"):
@@ -681,6 +759,15 @@ def api_result_vocals(media_id: str):
                      download_name="vocals-" + label + ".wav")
 
 
+@app.get("/api/result/<media_id>/lyrics")
+def api_result_lyrics(media_id: str):
+    """Kembalikan lirik dengan timestamp (JSON) untuk lagu hasil AI atau Library."""
+    lyr = resolve_lyrics(media_id)
+    if not lyr or not lyr.exists():
+        abort(404)
+    return send_file(lyr, mimetype="application/json", as_attachment=False)
+
+
 @app.get("/api/download/<media_id>")
 def api_download(media_id: str):
     """Unduh hasil karaoke sebagai lampiran (untuk disimpan pemakai)."""
@@ -711,18 +798,94 @@ def api_library():
     items = []
     for entry in library_list():
         kara, voc = library_paths(entry)
+        lyr = library_lyrics_path(entry)
+        has_lyrics = bool(lyr and lyr.exists())
         items.append({
             "id": entry["id"],
             "title": entry.get("title") or entry["id"],
             "original": entry.get("original", ""),
             "created": entry.get("created", 0),
             "hasVocals": bool(voc and voc.exists()),
+            "hasLyrics": has_lyrics,
             "karaokeUrl": f"/api/result/{entry['id']}",
             "vocalsUrl": f"/api/result/{entry['id']}/vocals" if (voc and voc.exists()) else None,
+            "lyricsUrl": f"/api/result/{entry['id']}/lyrics" if has_lyrics else None,
             "downloadUrl": f"/api/download/{entry['id']}",
             "sizeBytes": (kara.stat().st_size if kara and kara.exists() else 0),
         })
     return jsonify({"items": items})
+
+
+def _run_lyrics_job(job_id: str, entry_id: str, title: str, audio_src: Path, kara_path: Path | None, voc_path: Path | None) -> None:
+    started = time.time()
+    update_job(job_id, status="processing", progress=5, message="Mencari lirik (LRCLIB / AI)…")
+    lyrics_dest = LIBRARY_DIR / entry_id / "lyrics.json"
+    try:
+        def _on_progress(pct: int) -> None:
+            update_job(
+                job_id,
+                progress=max(5, min(99, pct)),
+                message=f"Membuat lirik lagu… {pct}%",
+                elapsed=round(time.time() - started, 1),
+            )
+
+        lyr_data = generate_lyrics(
+            audio_src,
+            output_json_path=lyrics_dest,
+            on_progress=_on_progress,
+            title=title,
+        )
+        set_library_lyrics(entry_id, "lyrics.json")
+        src_label = "LRCLIB" if lyr_data.get("source") == "lrclib" else "AI Whisper"
+        update_job(
+            job_id,
+            status="done",
+            progress=100,
+            message=f"Lirik selesai dibuat ({src_label})!",
+            result_path=str(kara_path) if kara_path else None,
+            vocals_path=str(voc_path) if voc_path else None,
+            lyrics_path=str(lyrics_dest),
+            library_id=entry_id,
+            elapsed=round(time.time() - started, 1),
+        )
+    except Exception as exc:  # noqa: BLE001
+        update_job(
+            job_id,
+            status="error",
+            message=f"Gagal membuat lirik: {exc}",
+            elapsed=round(time.time() - started, 1),
+        )
+
+
+@app.post("/api/library/<entry_id>/lyrics")
+def api_library_generate_lyrics(entry_id: str):
+    """Buat lirik otomatis untuk lagu yang sudah ada di Library."""
+    if not lyrics_available():
+        return jsonify({"error": "faster-whisper belum terpasang di server."}), 503
+    entry = library_entry(entry_id)
+    if not entry:
+        return jsonify({"error": "Lagu tidak ditemukan di Library."}), 404
+    kara, voc = library_paths(entry)
+    audio_src = voc if (voc and voc.exists()) else kara
+    if not audio_src or not audio_src.exists():
+        return jsonify({"error": "File audio untuk lagu ini tidak ditemukan."}), 404
+
+    job_id = uuid.uuid4().hex
+    with JOBS_LOCK:
+        JOBS[job_id] = {
+            "id": job_id,
+            "filename": entry.get("title") or entry_id,
+            "status": "queued",
+            "progress": 0,
+            "message": "Menyiapkan pembuatan lirik…",
+            "started": time.time(),
+        }
+    threading.Thread(
+        target=_run_lyrics_job,
+        args=(job_id, entry_id, entry.get("title") or entry_id, audio_src, kara, voc),
+        daemon=True,
+    ).start()
+    return jsonify({"jobId": job_id}), 202
 
 
 @app.delete("/api/library/<entry_id>")

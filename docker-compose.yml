@@ -1,0 +1,23 @@
+services:
+  karaoke:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: karaoke-studio
+    ports:
+      - "5000:5000"
+    environment:
+      - PORT=5000
+      - DEMUCS_MODEL=htdemucs
+      - MAX_UPLOAD_MB=250
+    volumes:
+      - ./server/uploads:/app/server/uploads
+      - ./server/separated:/app/server/separated
+      - ./server/library:/app/server/library
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/api/status')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s

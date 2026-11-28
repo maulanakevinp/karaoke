@@ -418,6 +418,81 @@ code {
 
 .muted { color: var(--muted); }
 
+/* Synced Lyrics Overlay */
+.lyrics-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 28px;
+  background: radial-gradient(ellipse at center, rgba(11, 15, 26, 0.45) 0%, rgba(11, 15, 26, 0.82) 100%);
+  pointer-events: auto;
+  overflow: hidden;
+}
+.lyrics-overlay[hidden] { display: none; }
+.lyrics-overlay.is-video-mode {
+  justify-content: flex-end;
+  padding-bottom: 18px;
+  background: linear-gradient(to top, rgba(5, 7, 13, 0.88) 0%, rgba(5, 7, 13, 0.45) 42%, transparent 72%);
+  pointer-events: none;
+}
+.lyrics-overlay.is-video-mode .lyrics-lines {
+  max-height: 40%;
+  padding: 16px 0;
+  pointer-events: auto;
+}
+.lyrics-lines {
+  width: 100%;
+  max-width: 780px;
+  max-height: 100%;
+  overflow-y: auto;
+  scroll-behavior: smooth;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 28% 0;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.lyrics-lines::-webkit-scrollbar { display: none; }
+.lyric-line {
+  font-size: clamp(1.05rem, 2.2vw, 1.48rem);
+  line-height: 1.45;
+  font-weight: 600;
+  text-align: center;
+  color: rgba(232, 236, 244, 0.36);
+  cursor: pointer;
+  transition: color 0.2s ease, transform 0.2s ease, text-shadow 0.2s ease;
+  padding: 4px 12px;
+  border-radius: 10px;
+  user-select: none;
+}
+.lyric-line:hover { color: rgba(232, 236, 244, 0.78); }
+.lyric-line.is-past { color: rgba(232, 236, 244, 0.25); }
+.lyric-line.is-active {
+  color: #ffffff;
+  transform: scale(1.06);
+  text-shadow: 0 2px 18px rgba(34, 211, 238, 0.45);
+}
+.lyric-word {
+  color: rgba(255, 255, 255, 0.58);
+  transition: color 0.1s ease, text-shadow 0.1s ease;
+}
+.lyric-line.is-past .lyric-word { color: inherit; }
+.lyric-line:not(.is-active) .lyric-word { color: inherit; }
+.lyric-line.is-active .lyric-word.is-sung {
+  color: var(--accent-3);
+  text-shadow: 0 0 14px rgba(34, 211, 238, 0.65);
+}
+.lyrics-empty {
+  color: var(--muted);
+  font-size: 0.95rem;
+  text-align: center;
+}
+
 footer {
   text-align: center;
   padding: 8px 20px 40px;

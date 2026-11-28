@@ -22,3 +22,6 @@ soundfile>=0.12
 #   Linux:    sudo apt install ffmpeg
 # Tanpa ffmpeg, fitur YouTube tidak aktif, tetapi sisa aplikasi tetap jalan.
 yt-dlp>=2024.1.1
+
+# Fitur pembuatan lirik otomatis (speech-to-text dengan timestamp).
+faster-whisper>=1.0.0

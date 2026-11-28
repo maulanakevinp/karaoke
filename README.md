@@ -13,6 +13,10 @@ Aplikasi karaoke berbasis web untuk memutar lagu **MP3 / MP4** sambil:
 - 🔗 **Proses dari YouTube** — tempel link YouTube, klik **Proses dari YouTube**,
   lalu lagunya otomatis diunduh, dipisahkan vokalnya dengan AI, dan langsung
   tersimpan di **Daftar Lagu** (siap diputar tanpa proses ulang).
+- 📝 **Lirik Sinkron Otomatis** — saat pemisahan vokal AI selesai, lirik
+  otomatis diambil dari **LRCLIB** (`.lrc` resmi) atau dibuat dengan AI
+  (**faster-whisper**), lalu ditampilkan sinkron sesuai waktu lagu (klik baris
+  untuk melompat ke bagian tersebut).
 
 Aplikasi punya **dua mode**:
 
@@ -218,10 +222,56 @@ karaoke/
 │   ├── requirements.txt
 │   ├── karaoke_audio_patch.py    # I/O audio via soundfile (tanpa torchcodec/FFmpeg)
 │   ├── demucs_runner.py          # Jalankan Demucs dengan patch di atas
+│   ├── lyrics_generator.py       # Ambil lirik LRCLIB & fallback AI faster-whisper
 │   └── verify_audio.py           # Verifikasi cepat setelah setup
 ├── colab/
 │   └── Karaoke_Demucs.ipynb  # Notebook Google Colab (GPU gratis)
 └── README.md
+```
+
+---
+
+## 🐳 Deploy dengan Docker
+
+Aplikasi siap dijalankan di container Docker. Kebutuhan minimal: Docker Engine 20.10+.
+
+```bash
+docker-compose up -d        # Jalankan server AI
+docker-compose ps           # Cek status container
+docker-compose logs -f      # Lihat log real-time
+```
+
+**Volume persisten:**
+- `./server/uploads` → temporary uploads (di-container)
+- `./server/separated` → hasil mentah Demucs (di-container)
+- `./server/library` → lagu hasil AI yang tersimpan (di-container)
+
+**Ports:**
+- `5000` → Flask server (API + halaman web)
+
+**Health Check:**
+Server melakukan health check setiap 30 detik ke `/api/status`. Jika gagal 3x berturut-turut, container akan di-restart.
+
+**Restart Policy:**
+`unless-stopped` — container akan tetap jalan kecuali dimatikan manual.
+
+**Kebutuhan Docker:**
+- Disk: ± 2 GB (model AI) + ruang temp untuk proses
+- RAM: minimal 2 GB bebas
+- CPU: 2 core+ untuk proses AI
+
+**Troubleshooting Docker:**
+
+```
+docker-compose down         # Stop & hapus container
+docker-compose up --build   # Rebuild image
+docker-compose restart      # Restart container
+```
+
+Jika perlu akses shell di container:
+
+```bash
+docker-compose exec karaoke bash
 ```
 
 ---
@@ -235,10 +285,10 @@ Pemisahan vokal dengan AI memakai model **htdemucs**. Hasilnya file `no_vocals.w
 
 1. Muat lagu seperti biasa (mode cepat).
 2. Tekan **“🎼 Proses Karaoke (AI)”** di kartu *Mode AI*.
-3. Tunggu progres (dengan GPU ± 30 detik, CPU ± 5–10 menit).
+3. Tunggu progres (dengan GPU ± 30 detik, CPU ± 5–10 menit). Setelah pemisahan vokal selesai, server otomatis membuat lirik sinkron (`LRCLIB` / `faster-whisper`).
 4. Aplikasi otomatis memutar hasil tanpa vokal, **sekaligus memuat file vokalnya
-   sebagai Vokal Panduan** — tinggal naikkan slider **Volume Vokal** bila perlu
-   bantuan suara.
+   sebagai Vokal Panduan** dan menampilkan **lirik sinkron** di layar — tinggal
+   naikkan slider **Volume Vokal** bila perlu bantuan suara.
 5. Hasilnya **otomatis masuk ke Daftar Lagu** dan tersimpan di disk, jadi lain kali
    cukup klik **▶** di daftar — tidak perlu upload & proses ulang.
 6. Tombol **⬇️ Unduh Hasil** dan **⬇️ Unduh Vokal** muncul untuk menyimpan kedua file.
@@ -252,7 +302,8 @@ server/library/
 ├── index.json            # daftar lagu (judul, tanggal, nama file)
 └── <id>/
     ├── karaoke.wav       # musik tanpa vokal
-    └── vocals.wav        # suara vokal saja
+    ├── vocals.wav        # suara vokal saja
+    └── lyrics.json       # lirik sinkron (timestamp per baris / kata)
 ```
 
 Di kartu **Daftar Lagu** kamu bisa:
@@ -260,9 +311,19 @@ Di kartu **Daftar Lagu** kamu bisa:
 | Aksi | Cara |
 |---|---|
 | Putar ulang | klik **▶** pada lagu |
+| Buat / perbarui lirik | klik **📝** (ambil dari LRCLIB atau transkripsi AI) |
 | Ubah judul | klik **✏️** (berguna untuk hasil lama yang namanya masih berupa kode) |
 | Hapus dari daftar | klik **🗑** (file di disk ikut terhapus) |
 | Segarkan daftar | klik **🔄 Segarkan Daftar** |
+
+### 🎤 Lirik Sinkron (LRCLIB + Whisper)
+
+Lirik dibuat otomatis saat proses pemisahan AI (atau lewat tombol **📝** di Daftar Lagu) dengan dua tahap:
+
+1. **LRCLIB (prioritas)** — mencari lirik `.lrc` sinkron berdasarkan judul dan durasi lagu secara gratis (butuh internet).
+2. **AI Whisper (fallback)** — jika lagu tidak ditemukan di LRCLIB atau server sedang offline, `tools/lyrics_generator.py` mentranskripsi stem `vocals.wav` memakai **faster-whisper** (model default `small`, bisa diubah lewat environment variable `WHISPER_MODEL`).
+
+Saat lagu diputar, lirik tampil di layar utama dengan *auto-scroll* dan sorotan baris/kata aktif. Klik baris lirik mana saja untuk melompat ke waktu tersebut, atau klik **🎤 Lirik** di bar kontrol untuk menampilkan/menyembunyikan lirik.
 
 - Library **bertahan** walau server dimatikan/PC restart — tidak perlu proses ulang.
 - Saat server dinyalakan, hasil lama di `server/separated/` ikut diimpor otomatis.
@@ -403,7 +464,7 @@ tidak didukung (tanpa cookie).
 - [x] Daftar lagu (Library) tersimpan otomatis + vokal panduan (bantuan suara).
 - [x] Proses lagu langsung dari link YouTube (unduh → pisah → simpan ke Daftar Lagu).
 - [ ] Input mikrofon + monitoring (duet dengan lagu).
-- [ ] Tampilan lirik (.lrc) dengan sinkronisasi.
+- [x] Tampilan lirik (.lrc) dengan sinkronisasi.
 - [ ] Perekam hasil nyanyi.
 - [ ] Playlist & antrean lagu.
 - [ ] Paket jadi PWA agar bisa di-install di HP.
