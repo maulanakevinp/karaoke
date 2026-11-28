@@ -18,7 +18,7 @@
       </div>
     </div>
     <button id="loadBtn" class="btn btn-primary" type="button">Pilih Lagu (MP3 / MP4)</button>
-    <input type="file" id="fileInput" accept="audio/*,video/*" multiple hidden />
+    <input type="file" id="fileInput" accept="audio/*,video/*,.lrc" multiple hidden />
   </header>
 
   <main>
@@ -49,6 +49,9 @@
         <input id="seek" class="seek" type="range" min="0" max="1000" value="0" step="1" aria-label="Posisi lagu" />
         <span id="durTime" class="time">0:00</span>
         <button id="lyricsToggleBtn" class="btn chip is-active" type="button" title="Tampilkan atau sembunyikan lirik" aria-pressed="true" hidden>🎤 Lirik</button>
+        <button id="lrcUploadBtn" class="btn chip" type="button" title="Upload file lirik (.lrc)" hidden>📄 LRC</button>
+        <button id="lyricsEditBtn" class="btn chip" type="button" title="Edit lirik lagu ini" hidden>✏️ Edit</button>
+        <input type="file" id="lrcFileInput" accept=".lrc,.txt,text/plain" hidden />
         <div class="vol">
           <span aria-hidden="true">🔊</span>
           <input id="volume" class="vol-slider" type="range" min="0" max="1" step="0.01" value="1" aria-label="Volume" />
@@ -157,6 +160,15 @@
         <div class="yt-row">
           <input type="url" id="youtubeUrl" class="yt-input" placeholder="Tempel link YouTube di sini…"
                  autocomplete="off" spellcheck="false" aria-label="Link YouTube" />
+          <select id="aiLanguage" class="yt-select" aria-label="Bahasa lirik (untuk AI Whisper)">
+            <option value="">Bahasa: Otomatis</option>
+            <option value="id">Indonesia (id)</option>
+            <option value="en">Inggris (en)</option>
+            <option value="jw">Jawa (jw)</option>
+            <option value="ms">Melayu (ms)</option>
+            <option value="ja">Jepang (ja)</option>
+            <option value="ko">Korea (ko)</option>
+          </select>
           <button id="youtubeBtn" class="btn btn-primary" type="button" disabled>🎬 Proses dari YouTube</button>
         </div>
         <p class="hint">Lagu YouTube diunduh, dipisahkan vokalnya dengan AI, lalu otomatis masuk ke Daftar Lagu.</p>
@@ -176,6 +188,29 @@
   <footer>
     <p class="muted">Mode cepat berjalan sepenuhnya di browser. Mode AI mengirim lagu ke server lokal milikmu sendiri (tidak ke internet).</p>
   </footer>
+
+  <div id="lyricsModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="lyricsModalTitle" hidden>
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="lyricsModalTitle">✏️ Edit Lirik (Format LRC)</h2>
+        <button id="lyricsModalClose" class="lib-del" type="button" aria-label="Tutup">✕</button>
+      </div>
+      <p class="muted modal-desc">
+        Format: <code>[mm:ss.xx] Teks lirik</code>. Ubah teks, geser waktu jika kurang pas, atau tempel lirik LRC baru.
+      </p>
+      <div class="btn-row modal-tools">
+        <button id="lrcInsertTimeBtn" class="btn chip" type="button" title="Sisipkan timestamp posisi lagu saat ini">⏱️ Waktu Sekarang</button>
+        <button id="lrcShiftBackBtn" class="btn chip" type="button" title="Majukan semua lirik 0.5 detik">⏪ −0.5s</button>
+        <button id="lrcShiftFwdBtn" class="btn chip" type="button" title="Mundurkan semua lirik 0.5 detik">⏩ +0.5s</button>
+      </div>
+      <textarea id="lyricsEditorText" class="lyrics-textarea" rows="14" spellcheck="false"
+                placeholder="[00:12.50] Baris lirik pertama&#10;[00:16.80] Baris lirik kedua"></textarea>
+      <div class="modal-foot">
+        <button id="lyricsModalCancel" class="btn" type="button">Batal</button>
+        <button id="lyricsModalSave" class="btn btn-primary" type="button">💾 Simpan Lirik</button>
+      </div>
+    </div>
+  </div>
 
   <script src="js/worklet-source.js"></script>
   <script src="js/audio-engine.js"></script>

@@ -45,7 +45,7 @@ ROOT = Path(__file__).resolve().parent.parent          # folder /karaoke
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from tools.lyrics_generator import generate_lyrics, lyrics_available  # noqa: E402
+from tools.lyrics_generator import _get_audio_duration, _save_lyrics_json, generate_lyrics, lyrics_available, parse_lrc  # noqa: E402
 
 UPLOAD_DIR = ROOT / "server" / "uploads"
 OUTPUT_DIR = ROOT / "server" / "separated"
@@ -886,6 +886,50 @@ def api_library_generate_lyrics(entry_id: str):
         daemon=True,
     ).start()
     return jsonify({"jobId": job_id}), 202
+
+
+@app.post("/api/library/<entry_id>/lyrics/upload")
+def api_library_upload_lyrics(entry_id: str):
+    """Simpan file/teks .lrc yang diunggah pengguna ke Library."""
+    entry = library_entry(entry_id)
+    if not entry:
+        return jsonify({"error": "Lagu tidak ditemukan di Library."}), 404
+
+    lrc_text = ""
+    if "file" in request.files:
+        raw = request.files["file"].read()
+        lrc_text = raw.decode("utf-8-sig", errors="replace")
+    else:
+        data = request.get_json(silent=True) or {}
+        lrc_text = str(data.get("lrc", ""))
+
+    if not lrc_text.strip():
+        return jsonify({"error": "Isi file LRC kosong."}), 400
+
+    kara, voc = library_paths(entry)
+    dur = _get_audio_duration(kara if (kara and kara.exists()) else voc)
+    lines = parse_lrc(lrc_text, total_duration=dur)
+    if not lines:
+        return jsonify({"error": "Format LRC tidak valid atau tidak ada baris dengan timestamp [mm:ss.xx]."}), 400
+
+    lyrics_dest = LIBRARY_DIR / entry_id / "lyrics.json"
+    payload = {
+        "source": "upload",
+        "track": entry.get("title"),
+        "artist": None,
+        "language": None,
+        "duration": round(dur, 2) if dur else None,
+        "model": "lrc-upload",
+        "lines": lines,
+    }
+    _save_lyrics_json(payload, lyrics_dest)
+    set_library_lyrics(entry_id, "lyrics.json")
+
+    return jsonify({
+        "ok": True,
+        "linesCount": len(lines),
+        "lyricsUrl": f"/api/result/{entry_id}/lyrics",
+    })
 
 
 @app.delete("/api/library/<entry_id>")

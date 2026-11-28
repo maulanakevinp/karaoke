@@ -133,6 +133,22 @@ main {
   border-color: var(--accent-3);
 }
 .yt-input::placeholder { color: #7b89a3; }
+.yt-select {
+  flex: 0 1 auto;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--card-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.88rem;
+  cursor: pointer;
+}
+.yt-select:focus {
+  outline: 2px solid var(--accent-3);
+  outline-offset: 1px;
+  border-color: var(--accent-3);
+}
 
 /* Stage */
 .stage {
@@ -491,6 +507,62 @@ code {
   color: var(--muted);
   font-size: 0.95rem;
   text-align: center;
+}
+
+/* Modal Editor Lirik */
+.modal {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(5, 7, 13, 0.78);
+  backdrop-filter: blur(6px);
+}
+.modal[hidden] { display: none; }
+.modal-card {
+  width: 100%;
+  max-width: 680px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 20px;
+  box-shadow: var(--shadow);
+  display: grid;
+  gap: 12px;
+}
+.modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.modal-head h2 { font-size: 1.05rem; }
+.modal-desc { font-size: 0.82rem; line-height: 1.45; }
+.modal-tools { margin-top: 0; }
+.lyrics-textarea {
+  width: 100%;
+  min-height: 260px;
+  resize: vertical;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: #0d1322;
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.85rem;
+  line-height: 1.55;
+}
+.lyrics-textarea:focus {
+  outline: 2px solid var(--accent-3);
+  outline-offset: 1px;
+  border-color: var(--accent-3);
+}
+.modal-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
 }
 
 footer {

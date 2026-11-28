@@ -16,6 +16,7 @@
   const loadBtn = $("loadBtn");
   const youtubeBtn = $("youtubeBtn");
   const youtubeUrl = $("youtubeUrl");
+  const aiLanguage = $("aiLanguage");
   const playBtn = $("playBtn");
   const seek = $("seek");
   const curTime = $("curTime");
@@ -54,6 +55,17 @@
   const lyricsOverlay = $("lyricsOverlay");
   const lyricsLines = $("lyricsLines");
   const lyricsToggleBtn = $("lyricsToggleBtn");
+  const lrcUploadBtn = $("lrcUploadBtn");
+  const lrcFileInput = $("lrcFileInput");
+  const lyricsEditBtn = $("lyricsEditBtn");
+  const lyricsModal = $("lyricsModal");
+  const lyricsModalClose = $("lyricsModalClose");
+  const lyricsModalCancel = $("lyricsModalCancel");
+  const lyricsModalSave = $("lyricsModalSave");
+  const lyricsEditorText = $("lyricsEditorText");
+  const lrcInsertTimeBtn = $("lrcInsertTimeBtn");
+  const lrcShiftBackBtn = $("lrcShiftBackBtn");
+  const lrcShiftFwdBtn = $("lrcShiftFwdBtn");
 
   const engine = new KaraokeEngine();
 
@@ -160,6 +172,8 @@
     mediaInfo.hidden = true;
     mediaInfo.textContent = "";
     hasMedia = true;
+    if (lrcUploadBtn) lrcUploadBtn.hidden = false;
+    if (lyricsEditBtn) lyricsEditBtn.hidden = false;
     resizeCanvas();
     await ensureEngine();
 
@@ -380,17 +394,38 @@
     if (!hasMedia) fileInput.click();
   });
 
-  /** Muat 1 atau 2 file: bila ada dua, yang berbau "vokal" jadi jalur panduan. */
-  function loadFromFiles(files) {
+  function looksLikeLrcFile(file) {
+    return !!file && /\.lrc$/i.test(file.name || "");
+  }
+
+  /** Muat 1 atau beberapa file: pisahkan lagu utama, vokal panduan, dan file .lrc. */
+  async function loadFromFiles(files) {
     const list = Array.from(files || []);
     if (!list.length) return;
-    if (list.length === 1) {
-      loadFile(list[0]);
+
+    const lrcFile = list.find(looksLikeLrcFile);
+    const mediaList = list.filter((f) => f !== lrcFile);
+
+    if (!mediaList.length && lrcFile) {
+      if (!hasMedia) {
+        alert("Pilih atau muat lagu terlebih dahulu sebelum memuat file LRC.");
+        return;
+      }
+      await loadLrcFile(lrcFile);
       return;
     }
-    const guideFile = list.find((f) => looksLikeGuideVocal(f.name));
-    const mainFile = list.find((f) => f !== guideFile) || list[0];
-    loadFile(mainFile, guideFile);
+
+    if (mediaList.length === 1) {
+      await loadFile(mediaList[0]);
+    } else if (mediaList.length > 1) {
+      const guideFile = mediaList.find((f) => looksLikeGuideVocal(f.name));
+      const mainFile = mediaList.find((f) => f !== guideFile) || mediaList[0];
+      await loadFile(mainFile, guideFile);
+    }
+
+    if (lrcFile) {
+      await loadLrcFile(lrcFile);
+    }
   }
 
   fileInput.addEventListener("change", () => {
@@ -687,6 +722,189 @@
     });
   }
 
+  function parseLrcText(lrcText, totalDuration) {
+    const tagRe = /\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
+    const events = [];
+    String(lrcText || "").split(/\r?\n/).forEach((rawLine) => {
+      tagRe.lastIndex = 0;
+      const tags = [];
+      let m;
+      while ((m = tagRe.exec(rawLine)) !== null) {
+        const mins = parseInt(m[1], 10);
+        const secs = parseInt(m[2], 10);
+        const fracStr = m[3] || "0";
+        let frac = 0;
+        if (fracStr.length === 1) frac = parseInt(fracStr, 10) / 10;
+        else if (fracStr.length === 2) frac = parseInt(fracStr, 10) / 100;
+        else frac = parseInt(fracStr, 10) / 1000;
+        tags.push(Math.round((mins * 60 + secs + frac) * 1000) / 1000);
+      }
+      if (!tags.length) return;
+      const text = rawLine.replace(tagRe, "").trim();
+      tags.forEach((ts) => events.push({ ts, text }));
+    });
+
+    events.sort((a, b) => a.ts - b.ts);
+    const lines = [];
+    for (let i = 0; i < events.length; i++) {
+      const ev = events[i];
+      if (!ev.text) continue;
+      let end;
+      if (i + 1 < events.length) {
+        end = Math.max(ev.start !== undefined ? ev.start : ev.ts + 0.4, Math.round((events[i + 1].ts - 0.05) * 1000) / 1000);
+      } else {
+        end = Math.round((ev.ts + 5.0) * 1000) / 1000;
+        if (isFinite(totalDuration) && totalDuration > ev.ts) {
+          end = Math.min(end, Math.round(totalDuration * 1000) / 1000);
+        }
+      }
+      lines.push({ start: ev.ts, end, text: ev.text, words: [] });
+    }
+    return lines;
+  }
+
+  async function loadLrcFile(file) {
+    if (!file) return;
+    const text = await file.text();
+    const dur = isFinite(video.duration) && video.duration > 0 ? video.duration : null;
+    const lines = parseLrcText(text, dur);
+    if (!lines.length) {
+      alert("Format file LRC tidak valid atau tidak berisi baris lirik dengan timestamp [mm:ss.xx].");
+      return;
+    }
+
+    lyricsData = { source: "upload", lines };
+    lyricsVisible = true;
+    renderLyrics();
+    updateLyricsVisibility();
+    syncLyrics(video.currentTime || 0);
+
+    // Jika lagu berasal dari Daftar Lagu di server, simpan LRC secara permanen.
+    await saveLrcToLibrary(text);
+  }
+
+  async function saveLrcToLibrary(lrcText) {
+    if (!activeLibraryId || apiBase === null) return;
+    try {
+      const res = await fetch(apiBase + "/api/library/" + activeLibraryId + "/lyrics/upload", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ lrc: lrcText }),
+      });
+      if (res.ok) {
+        await refreshLibrary();
+        markLibraryActive(activeLibraryId);
+      }
+    } catch (_) {
+      /* Tetap tampil di browser meski penyimpanan ke server gagal. */
+    }
+  }
+
+  function formatLrcTimestamp(sec) {
+    const s = Math.max(0, Number(sec) || 0);
+    const mins = Math.floor(s / 60);
+    const rem = (s % 60).toFixed(2).padStart(5, "0");
+    return "[" + String(mins).padStart(2, "0") + ":" + rem + "]";
+  }
+
+  function lyricsToLrcText(data) {
+    if (!data || !Array.isArray(data.lines) || !data.lines.length) return "";
+    return data.lines
+      .map((line) => formatLrcTimestamp(line.start) + " " + (line.text || ""))
+      .join("\n");
+  }
+
+  function openLyricsEditor() {
+    if (!lyricsModal || !lyricsEditorText) return;
+    lyricsEditorText.value = lyricsToLrcText(lyricsData);
+    lyricsModal.hidden = false;
+    lyricsEditorText.focus();
+  }
+
+  function closeLyricsEditor() {
+    if (!lyricsModal) return;
+    lyricsModal.hidden = true;
+  }
+
+  function shiftEditorTimestamps(deltaSec) {
+    if (!lyricsEditorText) return;
+    const tagRe = /\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
+    lyricsEditorText.value = lyricsEditorText.value.replace(tagRe, (_m, mStr, sStr, fStr) => {
+      const mins = parseInt(mStr, 10);
+      const secs = parseInt(sStr, 10);
+      let frac = 0;
+      if (fStr) {
+        if (fStr.length === 1) frac = parseInt(fStr, 10) / 10;
+        else if (fStr.length === 2) frac = parseInt(fStr, 10) / 100;
+        else frac = parseInt(fStr, 10) / 1000;
+      }
+      const next = Math.max(0, mins * 60 + secs + frac + deltaSec);
+      return formatLrcTimestamp(next);
+    });
+  }
+
+  if (lyricsEditBtn) {
+    lyricsEditBtn.addEventListener("click", openLyricsEditor);
+  }
+  if (lyricsModalClose) lyricsModalClose.addEventListener("click", closeLyricsEditor);
+  if (lyricsModalCancel) lyricsModalCancel.addEventListener("click", closeLyricsEditor);
+  if (lyricsModal) {
+    lyricsModal.addEventListener("click", (e) => {
+      if (e.target === lyricsModal) closeLyricsEditor();
+    });
+  }
+  if (lrcInsertTimeBtn && lyricsEditorText) {
+    lrcInsertTimeBtn.addEventListener("click", () => {
+      const tag = formatLrcTimestamp(video.currentTime || 0) + " ";
+      const start = lyricsEditorText.selectionStart ?? lyricsEditorText.value.length;
+      const end = lyricsEditorText.selectionEnd ?? start;
+      const val = lyricsEditorText.value;
+      lyricsEditorText.value = val.slice(0, start) + tag + val.slice(end);
+      lyricsEditorText.selectionStart = lyricsEditorText.selectionEnd = start + tag.length;
+      lyricsEditorText.focus();
+    });
+  }
+  if (lrcShiftBackBtn) lrcShiftBackBtn.addEventListener("click", () => shiftEditorTimestamps(-0.5));
+  if (lrcShiftFwdBtn) lrcShiftFwdBtn.addEventListener("click", () => shiftEditorTimestamps(0.5));
+  if (lyricsModalSave && lyricsEditorText) {
+    lyricsModalSave.addEventListener("click", async () => {
+      const text = lyricsEditorText.value;
+      if (!text.trim()) {
+        clearLyrics();
+        closeLyricsEditor();
+        return;
+      }
+      const dur = isFinite(video.duration) && video.duration > 0 ? video.duration : null;
+      const lines = parseLrcText(text, dur);
+      if (!lines.length) {
+        alert("Format LRC tidak valid. Pastikan setiap baris diawali timestamp seperti [00:12.50].");
+        return;
+      }
+      lyricsData = { source: "upload", lines };
+      lyricsVisible = true;
+      renderLyrics();
+      updateLyricsVisibility();
+      syncLyrics(video.currentTime || 0);
+      closeLyricsEditor();
+      await saveLrcToLibrary(text);
+    });
+  }
+
+  if (lrcUploadBtn && lrcFileInput) {
+    lrcUploadBtn.addEventListener("click", () => {
+      if (!hasMedia) {
+        alert("Pilih atau muat lagu terlebih dahulu.");
+        return;
+      }
+      lrcFileInput.click();
+    });
+    lrcFileInput.addEventListener("change", () => {
+      const f = lrcFileInput.files && lrcFileInput.files[0];
+      lrcFileInput.value = "";
+      if (f) loadLrcFile(f);
+    });
+  }
+
   // ---------- Daftar Lagu (Library) ----------
 
   function fmtDate(sec) {
@@ -827,6 +1045,8 @@
         try { video.load(); } catch (_) { /* noop */ }
         hasMedia = false;
         currentFile = null;
+        if (lrcUploadBtn) lrcUploadBtn.hidden = true;
+        if (lyricsEditBtn) lyricsEditBtn.hidden = true;
         placeholder.classList.add("no-media");
         refreshAiButton();
       }
@@ -864,6 +1084,8 @@
     if (titleEl) titleEl.innerHTML = "<strong>" + escapeHtml(entry.title || "Lagu tersimpan") + "</strong>";
 
     hasMedia = true;
+    if (lrcUploadBtn) lrcUploadBtn.hidden = false;
+    if (lyricsEditBtn) lyricsEditBtn.hidden = false;
     resizeCanvas();
     await ensureEngine();
     markLibraryActive(entry.id);
@@ -896,7 +1118,12 @@
     aiStatus.textContent = "Membuat lirik untuk “" + (entry.title || entry.id) + "”…";
 
     try {
-      const res = await fetch(apiBase + "/api/library/" + entry.id + "/lyrics", { method: "POST" });
+      const lang = aiLanguage ? aiLanguage.value : "";
+      const res = await fetch(apiBase + "/api/library/" + entry.id + "/lyrics", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ language: lang }),
+      });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || ("Gagal (" + res.status + ")"));
       await pollAiJob(data.jobId);
@@ -1004,6 +1231,7 @@
     try {
       const form = new FormData();
       form.append("file", currentFile, currentFile.name);
+      if (aiLanguage && aiLanguage.value) form.append("language", aiLanguage.value);
       const up = await fetch(apiBase + "/api/separate", { method: "POST", body: form });
       const upJson = await up.json().catch(() => ({}));
       if (!up.ok) throw new Error(upJson.error || ("Gagal mengunggah (" + up.status + ")"));
@@ -1090,6 +1318,8 @@
     if (titleEl) titleEl.innerHTML = "<strong>Hasil AI — tanpa vokal</strong>";
 
     hasMedia = true;
+    if (lrcUploadBtn) lrcUploadBtn.hidden = false;
+    if (lyricsEditBtn) lyricsEditBtn.hidden = false;
     resizeCanvas();
     await ensureEngine();
 
@@ -1208,10 +1438,11 @@
     aiDownload.hidden = true;
 
     try {
+      const lang = aiLanguage ? aiLanguage.value : "";
       const res = await fetch(apiBase + "/api/youtube", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url }),
+        body: JSON.stringify({ url, language: lang }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || ("Gagal memproses (" + res.status + ")"));
@@ -1235,8 +1466,12 @@
   // ---------- Shortcut keyboard ----------
 
   document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && lyricsModal && !lyricsModal.hidden) {
+      closeLyricsEditor();
+      return;
+    }
     const tag = (e.target && e.target.tagName) || "";
-    if (tag === "INPUT" && e.target.type === "range") return;
+    if (tag === "TEXTAREA" || tag === "INPUT") return;
     if (e.code === "Space") {
       e.preventDefault();
       playBtn.click();
