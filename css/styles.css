@@ -355,6 +355,20 @@ code {
 .btn[disabled] { opacity: 0.5; cursor: not-allowed; }
 
 /* Library (daftar lagu tersimpan) */
+.library-search {
+  width: 100%;
+  min-width: 0;
+  margin-top: 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.9rem;
+}
+.library-search:focus { outline: 2px solid var(--accent-3); outline-offset: 1px; border-color: var(--accent-3); }
+.library-search::placeholder { color: var(--muted); }
 .library-list {
   margin-top: 14px;
   display: grid;
@@ -713,6 +727,7 @@ footer {
   :root[data-theme="dark"] .chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #10251f; }
   :root[data-theme="dark"] .yt-input,
   :root[data-theme="dark"] .yt-select,
+  :root[data-theme="dark"] .library-search,
   :root[data-theme="dark"] .lyrics-textarea { background: var(--card-2); color: var(--text); }
   :root[data-theme="dark"] .stage { background: #0c1210; }
   :root[data-theme="dark"] .placeholder.no-media { background: #1b2924; }

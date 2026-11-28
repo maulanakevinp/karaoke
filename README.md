@@ -10,13 +10,17 @@ Aplikasi karaoke berbasis web untuk memutar lagu **MP3 / MP4** sambil:
   untuk saat kamu butuh sedikit bantuan suara saat menyanyi.
 - 📚 **Daftar Lagu (Library)** — tiap lagu yang diproses AI **tersimpan otomatis**,
   jadi bisa diputar ulang kapan saja tanpa upload & tanpa menunggu proses lagi.
-- 🔗 **Proses dari YouTube** — tempel link YouTube, klik **Proses dari YouTube**,
-  lalu lagunya otomatis diunduh, dipisahkan vokalnya dengan AI, dan langsung
-  tersimpan di **Daftar Lagu** (siap diputar tanpa proses ulang).
+- 🔗 **Proses dari YouTube** — tempel link YouTube untuk mengunduh audionya,
+  memisahkan vokal dengan AI, lalu menyimpan hasilnya di **Daftar Lagu**.
+  Video tidak diunduh; tersedia tautan untuk membuka sumber di YouTube.
 - 📝 **Lirik Sinkron Otomatis** — saat pemisahan vokal AI selesai, lirik
   otomatis diambil dari **LRCLIB** (`.lrc` resmi) atau dibuat dengan AI
   (**faster-whisper**), lalu ditampilkan sinkron sesuai waktu lagu (klik baris
   untuk melompat ke bagian tersebut).
+- 🧭 **Tampilan ringkas** — player di kiri, fitur di tab **Kontrol**, **Mode AI**,
+   dan **Library** di kanan. Tema terang/gelap dan visualizer bisa diubah;
+   pilihan tema serta visualizer tersimpan di browser.
+- 🔎 **Pencarian Library** — cari lagu berdasarkan judul atau nama file asal.
 
 Aplikasi punya **dua mode**:
 
@@ -30,7 +34,7 @@ Aplikasi punya **dua mode**:
 > Mode cepat 100% di browser. Mode AI memproses lagu di **server lokal milikmu sendiri**.
 
 > 🔗 **Fitur YouTube** (bagian dari Mode AI) perlu server menyala **dan koneksi
-> internet** (untuk mengunduh lagunya dari YouTube). Setelah terunduh, seluruh
+> internet** (untuk mengunduh audio dari YouTube). Setelah terunduh, seluruh
 > pemisahan tetap diproses di server lokal milikmu.
 
 ---
@@ -50,6 +54,10 @@ Prasyarat: [Python 3.10–3.12](https://www.python.org/downloads/) terpasang
 
 - `start.bat` → buka 👉 `http://localhost:8000`
 - `server\run.bat` → buka 👉 `http://localhost:5000`
+
+Setup Windows otomatis memilih PyTorch CUDA bila GPU NVIDIA terdeteksi. Jika
+virtualenv masih memakai build CPU, jalankan `tools\setup.bat` lagi untuk
+memasang wheel CUDA dan melihat hasil pemeriksaannya.
 
 > **Catatan Python 3.13+**: Demucs baru diuji sampai Python 3.12. Jika
 > `tools\setup.bat` gagal memasang `torch`/`demucs`, pasang Python 3.11 dari
@@ -99,14 +107,23 @@ Bisa dipaksa dengan `KARAOKE_TORCH=cpu bash tools/setup.sh` (atau `cuda`).
 4. Atur **Volume** dan **Reverb** sesuai selera.
 5. Butuh sedikit bantuan vokal? Buka kartu **Vokal Panduan** → **🎙️ Pilih file Vokal**,
    lalu naikkan **Volume Vokal** seperlunya (0% = vokal senyap).
-6. Lagu yang pernah diproses AI ada di kartu **Daftar Lagu** — klik **▶** untuk langsung
-   memutar (tanpa proses ulang).
-7. Punya link YouTube? Buka kartu **Mode AI** → tempel link di kolom **link YouTube** →
-   klik **🎬 Proses dari YouTube**. Aplikasi mengunduh, memisahkan vokal dengan AI,
-   lalu menyimpannya ke **Daftar Lagu** secara otomatis.
+6. Gunakan tab **Kontrol**, **Mode AI**, dan **Library** di panel kanan. Tema dan
+   visualizer dapat diubah dari tombolnya; pilihan tersebut diingat di browser.
+7. Lagu hasil AI ada di tab **Library**. Cari berdasarkan judul atau nama file,
+   lalu klik **▶** untuk memutar tanpa proses ulang.
+8. Punya link YouTube? Buka tab **Mode AI**, tempel link, lalu pilih
+   **🎬 Proses dari YouTube**. Server mengunduh audio saja, memisahkan vokal,
+   dan menyimpannya ke Library. Untuk melihat sumber videonya, gunakan
+   **Tonton di YouTube** di kontrol player.
 
 > 💡 Cara tercepat: **pilih/tarik dua file sekaligus** (lagu karaoke + file vokal) ke area lagu.
 > Aplikasi otomatis mengenali mana yang lagu dan mana yang vokal (nama berisi `vocals`).
+
+### Tampilan player
+
+Player berada di sisi kiri pada layar lebar. Di bawah toolbar terdapat kontrol
+Visualizer, Lirik, LRC, Edit, dan tautan sumber YouTube bila lagu berasal dari
+YouTube. Di layar sempit, player dan panel fitur tersusun vertikal.
 
 ### Shortcut keyboard
 | Tombol | Fungsi |
@@ -167,8 +184,8 @@ Hasil uji dengan sinyal sintetis (vokal 900 Hz & bass 90 Hz, keduanya di tengah)
 > Jika lagu **mono**, vokal tidak bisa dipisahkan sama sekali — aplikasi akan
 > menampilkan peringatan otomatis.
 >
-> **Solusi yang benar-benar bersih** hanyalah pemisahan pita suara dengan AI
-> (**Demucs** / UVR) yang diproses di server — belum termasuk di versi ini.
+> Untuk pemisahan vokal yang lebih bersih, gunakan **Mode AI (Demucs)** yang
+> tersedia pada server lokal.
 
 ### 2. Perubahan nada dasar (pitch shift)
 Memakai **AudioWorklet** (`js/worklet-source.js`) dengan algoritma *granular delay-line*:
@@ -207,7 +224,7 @@ Cara kerjanya:
 karaoke/
 ├── index.html              # Struktur UI
 ├── start.bat               # 🪟 Mode cepat (Windows)
-├── css/styles.css          # Tampilan (tema gelap karaoke)
+├── css/styles.css          # Tampilan, layout player, tema terang/gelap
 ├── js/worklet-source.js    # Source AudioWorklet pitch shifter (string)
 ├── js/audio-engine.js      # Graph Web Audio: splitter, cancel, pitch, reverb
 ├── js/app.js               # Logika UI & interaksi
@@ -284,7 +301,7 @@ Pemisahan vokal dengan AI memakai model **htdemucs**. Hasilnya file `no_vocals.w
 ### Alur di aplikasi
 
 1. Muat lagu seperti biasa (mode cepat).
-2. Tekan **“🎼 Proses Karaoke (AI)”** di kartu *Mode AI*.
+2. Buka tab **Mode AI**, lalu tekan **“🎼 Proses Karaoke (AI)”**.
 3. Tunggu progres (dengan GPU ± 30 detik, CPU ± 5–10 menit). Setelah pemisahan vokal selesai, server otomatis membuat lirik sinkron (`LRCLIB` / `faster-whisper`).
 4. Aplikasi otomatis memutar hasil tanpa vokal, **sekaligus memuat file vokalnya
    sebagai Vokal Panduan** dan menampilkan **lirik sinkron** di layar — tinggal
@@ -316,6 +333,9 @@ Di kartu **Daftar Lagu** kamu bisa:
 | Hapus dari daftar | klik **🗑** (file di disk ikut terhapus) |
 | Segarkan daftar | klik **🔄 Segarkan Daftar** |
 
+Kolom pencarian memfilter lagu berdasarkan judul atau nama file asal. Filter
+hanya berlaku pada daftar di browser dan tidak mengubah file Library.
+
 ### 🎤 Lirik Sinkron (LRCLIB + Whisper)
 
 Lirik dibuat otomatis saat proses pemisahan AI (atau lewat tombol **📝** di Daftar Lagu) dengan dua tahap:
@@ -323,7 +343,7 @@ Lirik dibuat otomatis saat proses pemisahan AI (atau lewat tombol **📝** di Da
 1. **LRCLIB (prioritas)** — mencari lirik `.lrc` sinkron berdasarkan judul dan durasi lagu secara gratis (butuh internet).
 2. **AI Whisper (fallback)** — jika lagu tidak ditemukan di LRCLIB atau server sedang offline, `tools/lyrics_generator.py` mentranskripsi stem `vocals.wav` memakai **faster-whisper** (model default `small`, bisa diubah lewat environment variable `WHISPER_MODEL`).
 
-Saat lagu diputar, lirik tampil di layar utama dengan *auto-scroll* dan sorotan baris/kata aktif. Klik baris lirik mana saja untuk melompat ke waktu tersebut, atau klik **🎤 Lirik** di bar kontrol untuk menampilkan/menyembunyikan lirik.
+Saat lagu diputar, lirik tampil di layar utama dengan *auto-scroll* dan sorotan baris/kata aktif. Klik baris lirik mana saja untuk melompat ke waktu tersebut, atau klik **🎤 Lirik** pada card **Tampilan & lirik** untuk menampilkan/menyembunyikan lirik.
 
 - Library **bertahan** walau server dimatikan/PC restart — tidak perlu proses ulang.
 - Saat server dinyalakan, hasil lama di `server/separated/` ikut diimpor otomatis.
@@ -334,14 +354,15 @@ Saat lagu diputar, lirik tampil di layar utama dengan *auto-scroll* dan sorotan 
 
 Tidak punya file lagunya? Cukup tempel link YouTube-nya:
 
-1. Buka kartu **Mode AI**.
+1. Buka tab **Mode AI**.
 2. Tempel link YouTube di kolom **link YouTube** (mis. `https://youtu.be/...`).
 3. Klik **🎬 Proses dari YouTube**, lalu tunggu.
 
-Alurnya: server mengunduh audio YouTube (memakai **yt-dlp**), mengubahnya ke WAV
-(memakai **ffmpeg**), memisahkan vokal dengan AI, lalu **menyimpan hasilnya ke
-Daftar Lagu secara otomatis** — persis seperti saat kamu mengunggah file sendiri.
-Judul lagu diambil dari judul video YouTube.
+Alurnya: server mengunduh **audio saja** dari YouTube (memakai **yt-dlp**),
+mengubahnya ke WAV (memakai **ffmpeg**), memisahkan vokal dengan AI, lalu
+**menyimpan hasilnya ke Daftar Lagu secara otomatis**. File video YouTube tidak
+diunduh atau di-embed. Judul dan ID video sumber disimpan; klik **Tonton di
+YouTube** di bawah player untuk membuka video aslinya di tab baru.
 
 > Fitur ini butuh **yt-dlp** (ikut terpasang oleh `tools/setup.sh` / `tools\setup.bat`)
 > dan program **ffmpeg** di sistem. Bila ffmpeg belum ada, tombol YouTube tidak

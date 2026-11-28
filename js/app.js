@@ -56,6 +56,7 @@
   const guideVolVal = $("guideVolVal");
   const guideStatus = $("guideStatus");
   const libraryList = $("libraryList");
+  const librarySearch = $("librarySearch");
   const libraryRefresh = $("libraryRefresh");
   const libraryStatus = $("libraryStatus");
   const lyricsOverlay = $("lyricsOverlay");
@@ -999,19 +1000,43 @@
     });
   }
 
+  function filterLibrary() {
+    const query = librarySearch.value.trim().toLocaleLowerCase();
+    const rows = Array.from(libraryList.querySelectorAll(".lib-item"));
+    let visibleCount = 0;
+    rows.forEach((row) => {
+      const matches = !query || row.dataset.search.includes(query);
+      row.hidden = !matches;
+      if (matches) visibleCount++;
+    });
+
+    if (!query) {
+      libraryStatus.textContent = libraryItems.length + " lagu tersimpan — klik ▶ untuk memutar (tidak perlu proses ulang).";
+    } else if (visibleCount) {
+      libraryStatus.textContent = visibleCount + " dari " + libraryItems.length + " lagu cocok.";
+    } else {
+      libraryStatus.textContent = "Tidak ditemukan lagu untuk “" + librarySearch.value.trim() + "”.";
+    }
+  }
+
+  librarySearch.addEventListener("input", filterLibrary);
+
   function renderLibrary(items) {
     libraryItems = items || [];
     libraryList.innerHTML = "";
     if (!libraryItems.length) {
+      librarySearch.hidden = true;
+      librarySearch.value = "";
       libraryStatus.textContent =
         "Belum ada lagu tersimpan. Proses lagu dengan Mode AI, lalu hasilnya akan muncul di sini otomatis.";
       return;
     }
-    libraryStatus.textContent = libraryItems.length + " lagu tersimpan — klik ▶ untuk memutar (tidak perlu proses ulang).";
+    librarySearch.hidden = false;
     libraryItems.forEach((entry) => {
       const row = document.createElement("div");
       row.className = "lib-item";
       row.dataset.id = entry.id;
+      row.dataset.search = ((entry.title || "") + " " + (entry.original || "")).toLocaleLowerCase();
 
       const play = document.createElement("button");
       play.className = "lib-play";
@@ -1067,6 +1092,7 @@
       libraryList.appendChild(row);
     });
     markLibraryActive(activeLibraryId);
+    filterLibrary();
   }
 
   async function refreshLibrary() {
