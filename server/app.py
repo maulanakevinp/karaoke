@@ -196,6 +196,7 @@ def add_to_library(
     karaoke_src: Path,
     vocals_src: Path | None,
     created: float | None = None,
+    youtube_video_id: str | None = None,
 ) -> dict:
     """Pindahkan hasil pemisahan ke folder library + catat di index.json."""
     dest = LIBRARY_DIR / entry_id
@@ -216,6 +217,7 @@ def add_to_library(
         "created": created if created is not None else time.time(),
         "karaoke": k_name,
         "vocals": v_name,
+        "youtube_video_id": youtube_video_id,
     }
     with LIBRARY_LOCK:
         items = [it for it in _read_library() if it.get("id") != entry_id]
@@ -402,6 +404,7 @@ def run_separation(job_id: str, input_path: Path, original_name: str) -> None:
             karaoke_src=result,
             vocals_src=vocals,
             created=started,
+            youtube_video_id=(get_job(job_id) or {}).get("youtube_video_id"),
         )
         karaoke_path, vocals_path = library_paths(entry)
 
@@ -475,7 +478,7 @@ def run_separation(job_id: str, input_path: Path, original_name: str) -> None:
 # --------------------------------------------------------------------------- #
 
 
-def download_youtube_audio(url: str, dest_stem: str, on_progress=None) -> tuple[Path, str]:
+def download_youtube_audio(url: str, dest_stem: str, on_progress=None) -> tuple[Path, str, str | None]:
     """Unduh audio dari sebuah link YouTube dan ubah ke WAV (memakai ffmpeg)."""
     def _hook(status: dict) -> None:
         if on_progress and status.get("status") == "downloading":
@@ -499,13 +502,14 @@ def download_youtube_audio(url: str, dest_stem: str, on_progress=None) -> tuple[
         info = ydl.extract_info(url, download=True)
 
     title = (info or {}).get("title") or dest_stem
+    youtube_video_id = (info or {}).get("id")
     wav = UPLOAD_DIR / f"{dest_stem}.wav"
     if not wav.exists():
         candidates = [p for p in UPLOAD_DIR.glob(f"{dest_stem}.*") if p.is_file()]
         if not candidates:
             raise RuntimeError("Hasil unduhan tidak ditemukan.")
         wav = max(candidates, key=os.path.getmtime)
-    return wav, title
+    return wav, title, youtube_video_id
 
 
 def run_youtube_job(job_id: str, url: str) -> None:
@@ -520,13 +524,14 @@ def run_youtube_job(job_id: str, url: str) -> None:
                    elapsed=round(time.time() - started, 1))
 
     try:
-        wav, title = download_youtube_audio(url, job_id, on_download)
+        wav, title, youtube_video_id = download_youtube_audio(url, job_id, on_download)
     except Exception as exc:  # noqa: BLE001
         update_job(job_id, status="error",
                    message=f"Gagal mengunduh dari YouTube: {exc}",
                    elapsed=round(time.time() - started, 1))
         return
 
+    update_job(job_id, youtube_video_id=youtube_video_id)
     safe_title = re.sub(r'[\\/:*?"<>|]+', "_", title).strip() or job_id
     update_job(job_id, filename=f"{safe_title}.wav",
                message="Unduhan selesai. Memisahkan vokal…")
@@ -702,6 +707,8 @@ def api_job(job_id: str):
             resp["lyricsUrl"] = f"/api/result/{job_id}/lyrics"
         if job.get("library_id"):
             resp["libraryId"] = job["library_id"]
+        if job.get("youtube_video_id"):
+            resp["youtubeVideoId"] = job["youtube_video_id"]
     if job["status"] == "error" and job.get("log"):
         resp["log"] = job["log"]
 
@@ -804,6 +811,7 @@ def api_library():
             "id": entry["id"],
             "title": entry.get("title") or entry["id"],
             "original": entry.get("original", ""),
+            "youtubeVideoId": entry.get("youtube_video_id"),
             "created": entry.get("created", 0),
             "hasVocals": bool(voc and voc.exists()),
             "hasLyrics": has_lyrics,

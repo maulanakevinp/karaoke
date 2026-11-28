@@ -10,14 +10,20 @@
 
   const video = $("video");
   const canvas = $("viz");
+  const vizToggleBtn = $("vizToggleBtn");
+  const youtubeSourceLink = $("youtubeSourceLink");
   const placeholder = $("placeholder");
   const dropZone = $("dropZone");
   const fileInput = $("fileInput");
   const loadBtn = $("loadBtn");
+  const themeToggleBtn = $("themeToggleBtn");
+  const themeIcon = $("themeIcon");
+  const themeLabel = $("themeLabel");
   const youtubeBtn = $("youtubeBtn");
   const youtubeUrl = $("youtubeUrl");
   const aiLanguage = $("aiLanguage");
   const playBtn = $("playBtn");
+  const playIconShape = $("playIconShape");
   const seek = $("seek");
   const curTime = $("curTime");
   const durTime = $("durTime");
@@ -66,6 +72,8 @@
   const lrcInsertTimeBtn = $("lrcInsertTimeBtn");
   const lrcShiftBackBtn = $("lrcShiftBackBtn");
   const lrcShiftFwdBtn = $("lrcShiftFwdBtn");
+  const tabButtons = Array.from(document.querySelectorAll(".tab-button"));
+  const tabPanels = Array.from(document.querySelectorAll("[data-tab-panel]"));
 
   const engine = new KaraokeEngine();
 
@@ -90,6 +98,10 @@
   let lyricsData = null;      // { lines: [{ start, end, text, words }] }
   let lyricsVisible = true;
   let activeLineIdx = -1;
+  let visualizerEnabled = true;
+  try { visualizerEnabled = localStorage.getItem("karaokeVisualizer") !== "off"; } catch (_) { /* storage may be unavailable */ }
+  let currentTheme = "light";
+  try { currentTheme = localStorage.getItem("karaokeTheme") === "dark" ? "dark" : "light"; } catch (_) { /* storage may be unavailable */ }
 
   placeholder.classList.add("no-media");
 
@@ -114,6 +126,71 @@
     });
   }
 
+  function setPlayButtonPlaying(playing) {
+    playIconShape.setAttribute("d", playing ? "M6 5h4v14H6zM14 5h4v14h-4z" : "M8 5v14l11-7z");
+    playBtn.setAttribute("aria-label", playing ? "Pause" : "Play");
+  }
+
+  function setTheme(theme, persist = true) {
+    currentTheme = theme === "dark" ? "dark" : "light";
+    document.documentElement.dataset.theme = currentTheme;
+    const isDark = currentTheme === "dark";
+    themeIcon.textContent = isDark ? "☀" : "☾";
+    themeLabel.textContent = isDark ? "Terang" : "Gelap";
+    themeToggleBtn.setAttribute("aria-pressed", String(isDark));
+    themeToggleBtn.setAttribute("aria-label", isDark ? "Ganti ke tema terang" : "Ganti ke tema gelap");
+    themeToggleBtn.title = isDark ? "Ganti ke tema terang" : "Ganti ke tema gelap";
+    const themeColor = document.querySelector('meta[name="theme-color"]');
+    if (themeColor) themeColor.content = isDark ? "#17201d" : "#f4f7f7";
+    if (persist) {
+      try { localStorage.setItem("karaokeTheme", currentTheme); } catch (_) { /* storage may be unavailable */ }
+    }
+  }
+
+  themeToggleBtn.addEventListener("click", () => {
+    setTheme(currentTheme === "dark" ? "light" : "dark");
+  });
+  setTheme(currentTheme, false);
+
+  function activateTab(name) {
+    tabButtons.forEach((button) => {
+      const active = button.dataset.tab === name;
+      button.classList.toggle("is-active", active);
+      button.setAttribute("aria-selected", String(active));
+      button.tabIndex = active ? 0 : -1;
+    });
+    tabPanels.forEach((panel) => {
+      panel.hidden = panel.dataset.tabPanel !== name;
+    });
+  }
+
+  tabButtons.forEach((button) => {
+    button.addEventListener("click", () => activateTab(button.dataset.tab));
+  });
+  activateTab("controls");
+
+  function setVisualizerEnabled(enabled) {
+    visualizerEnabled = enabled;
+    canvas.hidden = !enabled;
+    placeholder.classList.toggle("viz-off", !enabled);
+    vizToggleBtn.setAttribute("aria-pressed", String(enabled));
+    vizToggleBtn.title = enabled ? "Matikan animasi musik" : "Nyalakan animasi musik";
+    try { localStorage.setItem("karaokeVisualizer", enabled ? "on" : "off"); } catch (_) { /* storage may be unavailable */ }
+    if (enabled) resizeCanvas();
+  }
+
+  vizToggleBtn.addEventListener("click", () => setVisualizerEnabled(!visualizerEnabled));
+
+  function setYoutubeSource(videoId) {
+    const nextId = /^[\w-]{11}$/.test(videoId || "") ? videoId : "";
+    youtubeSourceLink.hidden = !nextId;
+    if (nextId) {
+      youtubeSourceLink.href = "https://www.youtube.com/watch?v=" + encodeURIComponent(nextId);
+    } else {
+      youtubeSourceLink.removeAttribute("href");
+    }
+  }
+
   async function ensureEngine() {
     if (!attached) {
       await engine.attach(video);
@@ -133,6 +210,7 @@
 
   async function loadFile(file, guideFile) {
     if (!file) return;
+    setYoutubeSource("");
     const isMedia =
       (file.type && (file.type.startsWith("audio/") || file.type.startsWith("video/"))) ||
       /\.(mp3|m4a|aac|wav|ogg|flac|mp4|webm|mov|m4v)$/i.test(file.name);
@@ -464,8 +542,7 @@
   });
 
   video.addEventListener("play", () => {
-    playBtn.textContent = "❚❚";
-    playBtn.setAttribute("aria-label", "Pause");
+    setPlayButtonPlaying(true);
     if (guideReady) {
       syncGuide(false);
       guide.playbackRate = video.playbackRate;
@@ -473,8 +550,7 @@
     }
   });
   video.addEventListener("pause", () => {
-    playBtn.textContent = "▶";
-    playBtn.setAttribute("aria-label", "Play");
+    setPlayButtonPlaying(false);
     if (guideReady && !guide.paused) guide.pause();
   });
 
@@ -516,7 +592,7 @@
   });
 
   video.addEventListener("ended", () => {
-    playBtn.textContent = "▶";
+    setPlayButtonPlaying(false);
   });
 
   volume.addEventListener("input", () => {
@@ -1039,6 +1115,7 @@
       if (!res.ok) throw new Error("HTTP " + res.status);
       if (activeLibraryId === entry.id) {
         activeLibraryId = null;
+        setYoutubeSource("");
         clearGuide();
         clearLyrics();
         video.removeAttribute("src");
@@ -1074,6 +1151,7 @@
 
     clearGuide();
     clearLyrics();
+    setYoutubeSource(entry.youtubeVideoId);
     video.src = apiBase + entry.karaokeUrl;
     video.load();
     video.classList.remove("is-video");
@@ -1285,7 +1363,8 @@
           apiBase + job.resultUrl,
           jobId,
           job.vocalsUrl ? apiBase + job.vocalsUrl : null,
-          job.lyricsUrl ? apiBase + job.lyricsUrl : null
+          job.lyricsUrl ? apiBase + job.lyricsUrl : null,
+          job.youtubeVideoId
         );
         await refreshLibrary();
         markLibraryActive(job.libraryId || jobId);
@@ -1304,10 +1383,11 @@
     refreshAiButton();
   }
 
-  async function playAiResult(url, jobId, vocalsUrl, lyricsUrl) {
+  async function playAiResult(url, jobId, vocalsUrl, lyricsUrl, youtubeVideoId) {
     if (objectUrl) { URL.revokeObjectURL(objectUrl); objectUrl = null; }
     clearGuide();
     clearLyrics();
+    setYoutubeSource(youtubeVideoId);
     video.src = url;
     video.load();
     video.classList.remove("is-video");
@@ -1358,7 +1438,7 @@
     cctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
   window.addEventListener("resize", resizeCanvas);
-  resizeCanvas();
+  setVisualizerEnabled(visualizerEnabled);
 
   function draw() {
     requestAnimationFrame(draw);
@@ -1366,7 +1446,7 @@
       syncLyrics(video.currentTime);
     }
     const A = engine.analyser;
-    if (!A || !placeholder.classList.contains("is-audio")) return;
+    if (!visualizerEnabled || !A || !placeholder.classList.contains("is-audio")) return;
 
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;

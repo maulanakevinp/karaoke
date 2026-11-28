@@ -3,9 +3,12 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="theme-color" content="#0b0f1a" />
+  <meta name="theme-color" content="#f4f7f7" />
   <title>Karaoke Studio — Atur Vokal &amp; Nada Dasar</title>
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="css/styles.css" />
 </head>
 <body>
@@ -17,12 +20,18 @@
         <p>Atur volume vokal &amp; nada dasar lagu secara real-time</p>
       </div>
     </div>
-    <button id="loadBtn" class="btn btn-primary" type="button">Pilih Lagu (MP3 / MP4)</button>
+    <div class="topbar-actions">
+      <button id="themeToggleBtn" class="btn theme-toggle" type="button" aria-label="Ganti ke tema gelap" title="Ganti ke tema gelap">
+        <span id="themeIcon" aria-hidden="true">☾</span>
+        <span id="themeLabel">Gelap</span>
+      </button>
+      <button id="loadBtn" class="btn btn-primary" type="button">Pilih Lagu (MP3 / MP4)</button>
+    </div>
     <input type="file" id="fileInput" accept="audio/*,video/*,.lrc" multiple hidden />
   </header>
 
-  <main>
-    <section class="player">
+  <main class="workspace">
+    <section class="player workspace-player">
       <div id="dropZone" class="stage" tabindex="0" role="button" aria-label="Tarik file lagu ke sini">
         <video id="video" playsinline></video>
         <audio id="vocalTrack" preload="auto"></audio>
@@ -44,23 +53,40 @@
       </div>
 
       <div class="transport">
-        <button id="playBtn" class="btn btn-icon" type="button" title="Play / Pause (Space)" aria-label="Play">▶</button>
+        <button id="playBtn" class="btn btn-icon" type="button" title="Play / Pause (Space)" aria-label="Play">
+          <svg class="play-icon" viewBox="0 0 24 24" aria-hidden="true"><path id="playIconShape" d="M8 5v14l11-7z" /></svg>
+        </button>
         <span id="curTime" class="time">0:00</span>
         <input id="seek" class="seek" type="range" min="0" max="1000" value="0" step="1" aria-label="Posisi lagu" />
         <span id="durTime" class="time">0:00</span>
-        <button id="lyricsToggleBtn" class="btn chip is-active" type="button" title="Tampilkan atau sembunyikan lirik" aria-pressed="true" hidden>🎤 Lirik</button>
-        <button id="lrcUploadBtn" class="btn chip" type="button" title="Upload file lirik (.lrc)" hidden>📄 LRC</button>
-        <button id="lyricsEditBtn" class="btn chip" type="button" title="Edit lirik lagu ini" hidden>✏️ Edit</button>
-        <input type="file" id="lrcFileInput" accept=".lrc,.txt,text/plain" hidden />
         <div class="vol">
           <span aria-hidden="true">🔊</span>
           <input id="volume" class="vol-slider" type="range" min="0" max="1" step="0.01" value="1" aria-label="Volume" />
         </div>
       </div>
+
+      <div class="player-tools card" aria-label="Kontrol tampilan dan lirik">
+        <span class="tools-label">Tampilan &amp; lirik</span>
+        <div class="player-tool-buttons">
+          <button id="vizToggleBtn" class="btn chip viz-toggle" type="button" aria-pressed="true" title="Matikan animasi musik">▥ Visualizer</button>
+          <button id="lyricsToggleBtn" class="btn chip is-active" type="button" title="Tampilkan atau sembunyikan lirik" aria-pressed="true" hidden>🎤 Lirik</button>
+          <button id="lrcUploadBtn" class="btn chip" type="button" title="Upload file lirik (.lrc)" hidden>📄 LRC</button>
+          <button id="lyricsEditBtn" class="btn chip" type="button" title="Edit lirik lagu ini" hidden>✏️ Edit</button>
+          <a id="youtubeSourceLink" class="btn chip youtube-source-link" target="_blank" rel="noopener noreferrer" hidden>Tonton di YouTube ↗</a>
+          <input type="file" id="lrcFileInput" accept=".lrc,.txt,text/plain" hidden />
+        </div>
+      </div>
     </section>
 
-    <section class="panels">
-      <div class="card">
+    <aside class="control-shell" aria-label="Kontrol aplikasi">
+      <div class="tab-list" role="tablist" aria-label="Menu fitur">
+        <button id="tabControls" class="tab-button is-active" type="button" role="tab" aria-selected="true" aria-controls="featurePanels" data-tab="controls">Kontrol</button>
+        <button id="tabAi" class="tab-button" type="button" role="tab" aria-selected="false" aria-controls="featurePanels" data-tab="ai">Mode AI</button>
+        <button id="tabLibrary" class="tab-button" type="button" role="tab" aria-selected="false" aria-controls="featurePanels" data-tab="library">Library</button>
+      </div>
+
+    <section id="featurePanels" class="panels">
+      <div class="card" data-tab-panel="controls">
         <h2>Peredam Vokal <span class="badge">Live</span></h2>
         <p class="muted">
           Meredam suara vokalis yang berada di posisi tengah. Bass &amp; drum tetap terjaga,
@@ -90,7 +116,7 @@
         <p id="vocalNotice" class="notice" hidden></p>
       </div>
 
-      <div class="card">
+      <div class="card" data-tab-panel="controls">
         <h2>Vokal Panduan <span class="badge badge-alt">Opsional</span></h2>
         <p class="muted">
           Punya file <strong>vokal</strong> (mis. <code>vocals.wav</code> dari Demucs / Colab)?
@@ -111,7 +137,7 @@
         <p id="guideStatus" class="hint">Belum ada file vokal.</p>
       </div>
 
-      <div class="card">
+      <div class="card" data-tab-panel="controls">
         <h2>Nada Dasar (Key)</h2>
         <p class="muted">
           Naik/turunkan nada lagu <strong>tanpa mengubah tempo</strong>. Cocokkan dengan jangkauan suara kamu.
@@ -128,7 +154,7 @@
         <p class="hint">Perubahan besar (±6 nada) bisa menimbulkan sedikit efek getar. Gunakan seperlunya.</p>
       </div>
 
-      <div class="card">
+      <div class="card" data-tab-panel="controls">
         <h2>Ruang &amp; Efek <span class="badge badge-alt">Bonus</span></h2>
         <p class="muted">Tambahkan reverb agar terdengar seperti di panggung karaoke.</p>
         <div class="slider-row">
@@ -138,7 +164,7 @@
         </div>
       </div>
 
-      <div class="card" id="libraryCard">
+      <div class="card" id="libraryCard" data-tab-panel="library">
         <h2>Daftar Lagu <span class="badge badge-alt">Tersimpan</span></h2>
         <p class="muted">
           Lagu yang sudah diproses dengan AI otomatis tersimpan di sini — putar lagi kapan saja
@@ -151,7 +177,7 @@
         <p id="libraryStatus" class="hint">Memeriksa daftar lagu…</p>
       </div>
 
-      <div class="card" id="aiCard">
+      <div class="card" id="aiCard" data-tab-panel="ai">
         <h2>Mode AI <span class="badge badge-alt">Kualitas Tinggi</span></h2>
         <p class="muted">
           Pisahkan vokal dengan AI (Demucs) dan buat lirik otomatis (Whisper) — vokal benar-benar hilang, lirik tampil sesuai waktu lagu.
@@ -183,6 +209,7 @@
         <p id="aiStatus" class="hint">Memeriksa server AI…</p>
       </div>
     </section>
+    </aside>
   </main>
 
   <footer>
